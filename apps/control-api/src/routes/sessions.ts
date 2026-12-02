@@ -22,10 +22,7 @@ const ROOM_TYPES = new Set<RoomType>([
 
 const ROLES = new Set(["host", "co_host", "guest", "viewer", "moderator"]);
 
-async function extractCredential(
-  app: FastifyInstance,
-  authHeader: string | undefined,
-) {
+async function extractCredential(app: FastifyInstance, authHeader: string | undefined) {
   if (!authHeader?.startsWith("Bearer ")) return null;
   const raw = authHeader.slice(7);
   if (!raw) return null;
@@ -36,18 +33,48 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   const config = loadConfig();
 
   app.post("/sessions", {
+    config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
     schema: {
+      tags: ["Sessions"],
+      summary: "Create a session",
+      description: "Creates a new live session (room) and registers it in the platform. The host's backend calls this — never call it from a mobile client directly. Supports idempotency keys for safe retries.",
+      security: [{ AppCredential: [] }],
       body: {
         type: "object",
         required: ["app_id", "external_room_id", "room_type", "host_user_id"],
         additionalProperties: false,
         properties: {
-          app_id: { type: "string", minLength: 1 },
-          external_room_id: { type: "string", minLength: 1 },
-          room_type: { type: "string" },
-          host_user_id: { type: "string", minLength: 1 },
-          max_participants: { type: "integer", minimum: 1 },
-          idempotency_key: { type: "string", minLength: 1 },
+          app_id:            { type: "string", minLength: 1, description: "Your application ID (from admin panel)" },
+          external_room_id:  { type: "string", minLength: 1, description: "Your own room identifier (e.g. chat room ID in your database)" },
+          room_type:         { type: "string", enum: ["one_to_one", "group_call", "voice_room", "pk_battle", "broadcast"], description: "Type of session" },
+          host_user_id:      { type: "string", minLength: 1, description: "Your user ID for the session host" },
+          max_participants:  { type: "integer", minimum: 1, description: "Optional hard cap on participants" },
+          idempotency_key:   { type: "string", minLength: 1, description: "Optional unique key — repeat requests with the same key return the original session instead of creating a duplicate" },
+        },
+      },
+      response: {
+        201: {
+          description: "Session created",
+          type: "object",
+          properties: {
+            session_id:        { type: "string", format: "uuid", description: "Platform session ID — store this, you need it to issue tokens" },
+            livekit_room_name: { type: "string", description: "LiveKit room name (internal, used to validate tokens)" },
+            status:            { type: "string", enum: ["pending", "active", "ended", "error"] },
+            created_at:        { type: "string", format: "date-time" },
+          },
+        },
+        "4xx": {
+          description: "Client error",
+          type: "object",
+          properties: {
+            error: {
+              type: "object",
+              properties: {
+                code:    { type: "string" },
+                message: { type: "string" },
+              },
+            },
+          },
         },
       },
     },
@@ -59,12 +86,8 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const body = request.body as {
-      app_id: string;
-      external_room_id: string;
-      room_type: string;
-      host_user_id: string;
-      max_participants?: number;
-      idempotency_key?: string;
+      app_id: string; external_room_id: string; room_type: string;
+      host_user_id: string; max_participants?: number; idempotency_key?: string;
     };
 
     if (!ROOM_TYPES.has(body.room_type as RoomType)) {
@@ -76,11 +99,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (body.idempotency_key) {
-      const existing = await findSessionByIdempotencyKey(
-        app_.db,
-        credential.id,
-        body.idempotency_key,
-      );
+      const existing = await findSessionByIdempotencyKey(app_.db, credential.id, body.idempotency_key);
       if (existing) {
         return reply.send({
           session_id: existing.id,
@@ -106,11 +125,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
 
     if (config.livekitApiKey && config.livekitApiSecret) {
       try {
-        const svc = new RoomServiceClient(
-          config.livekitApiUrl,
-          config.livekitApiKey,
-          config.livekitApiSecret,
-        );
+        const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
         await svc.createRoom({
           name: livekitRoomName,
           emptyTimeout: 300,
@@ -130,12 +145,17 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/sessions/:sessionId/token", {
+    config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
     schema: {
+      tags: ["Tokens"],
+      summary: "Issue a participant token",
+      description: "Issues a short-lived LiveKit JWT for a participant to join a session. Call this from your backend for each user who needs to join — never derive tokens on the client. The token expires in 1 hour.",
+      security: [{ AppCredential: [] }],
       params: {
         type: "object",
         required: ["sessionId"],
         properties: {
-          sessionId: { type: "string", minLength: 1 },
+          sessionId: { type: "string", description: "Platform session ID returned by POST /sessions" },
         },
       },
       body: {
@@ -143,9 +163,33 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         required: ["user_id", "role"],
         additionalProperties: false,
         properties: {
-          user_id: { type: "string", minLength: 1 },
-          role: { type: "string" },
-          display_name: { type: "string" },
+          user_id:      { type: "string", minLength: 1, description: "Your user identifier — becomes the LiveKit participant identity" },
+          role:         { type: "string", enum: ["host", "co_host", "guest", "viewer", "moderator"], description: "Determines publish/subscribe permissions (see role table in docs)" },
+          display_name: { type: "string", description: "Human-readable display name shown in the room" },
+        },
+      },
+      response: {
+        200: {
+          description: "Token issued",
+          type: "object",
+          properties: {
+            token:       { type: "string", description: "LiveKit JWT — pass directly to the LiveKit SDK connect() call" },
+            livekit_url: { type: "string", description: "WebSocket URL for the LiveKit server — also pass to connect()" },
+            expires_at:  { type: "string", format: "date-time", description: "Token expiry (1 hour from issuance)" },
+          },
+        },
+        "4xx": {
+          description: "Client error",
+          type: "object",
+          properties: {
+            error: {
+              type: "object",
+              properties: {
+                code:    { type: "string" },
+                message: { type: "string" },
+              },
+            },
+          },
         },
       },
     },

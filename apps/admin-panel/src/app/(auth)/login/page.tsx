@@ -4,10 +4,7 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Radio, AlertCircle } from "lucide-react";
-import { apiPost, ApiError } from "@/lib/api";
-import { saveToken } from "@/lib/auth";
-
-type LoginResponse = { token: string; expires_at: string; role: string };
+import { login } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -21,15 +18,10 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await apiPost<LoginResponse>("/admin/auth/login", { email, password });
-      saveToken(res.token, res.expires_at);
+      await login(email, password);
       router.push("/dashboard");
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        setError("Invalid email or password.");
-      } else {
-        setError("Login failed. Check your connection and try again.");
-      }
+      setError((err as Error).message ?? "Login failed. Check your connection and try again.");
     } finally {
       setLoading(false);
     }

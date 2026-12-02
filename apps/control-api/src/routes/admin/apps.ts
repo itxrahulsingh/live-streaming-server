@@ -83,6 +83,178 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  app.get("/apps/:id", {
+    preHandler: requireAdmin,
+    schema: {
+      params: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "string" } },
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+
+    const [app_, sessions] = await Promise.all([
+      app.db.query(
+        `SELECT id, name, credential_prefix, status, created_at, updated_at
+         FROM applications WHERE id = $1`,
+        [id],
+      ),
+      app.db.query(
+        `SELECT
+           COUNT(*)::int                                            AS total_sessions,
+           COUNT(*) FILTER (WHERE status = 'active')::int          AS active_sessions,
+           COUNT(*) FILTER (WHERE status = 'ended')::int           AS ended_sessions,
+           COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE)::int AS sessions_today,
+           MAX(created_at)                                         AS last_session_at
+         FROM sessions WHERE app_id = $1`,
+        [id],
+      ),
+    ]);
+
+    if (app_.rows.length === 0) {
+      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
+    }
+
+    return { ...app_.rows[0], stats: sessions.rows[0] };
+  });
+
+  // Paginated sessions for one app with filters
+  app.get("/apps/:id/sessions", {
+    preHandler: requireAdmin,
+    schema: {
+      params: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "string" } },
+      },
+      querystring: {
+        type: "object",
+        properties: {
+          limit:     { type: "integer", minimum: 1, maximum: 100, default: 20 },
+          offset:    { type: "integer", minimum: 0, default: 0 },
+          status:    { type: "string" },
+          room_type: { type: "string" },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { limit = 20, offset = 0, status, room_type } = request.query as {
+      limit?: number; offset?: number; status?: string; room_type?: string;
+    };
+
+    const check = await app.db.query("SELECT id FROM applications WHERE id = $1", [id]);
+    if (check.rows.length === 0) {
+      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
+    }
+
+    const filters: string[] = ["s.app_id = $3"];
+    const params: unknown[] = [limit, offset, id];
+    if (status)    { params.push(status);    filters.push(`s.status = $${params.length}`); }
+    if (room_type) { params.push(room_type); filters.push(`s.room_type = $${params.length}`); }
+    const where = filters.join(" AND ");
+
+    const countParams = params.slice(2);
+    const countFilters = filters.map((f, i) => f.replace(/\$\d+/, `$${i + 1}`));
+
+    const [rows, count] = await Promise.all([
+      app.db.query(
+        `SELECT s.id, s.external_room_id, s.room_type, s.livekit_room_name,
+                s.status, s.host_user_id, s.max_participants,
+                s.started_at, s.ended_at, s.created_at, s.updated_at
+         FROM sessions s
+         WHERE ${where}
+         ORDER BY s.created_at DESC LIMIT $1 OFFSET $2`,
+        params,
+      ),
+      app.db.query(
+        `SELECT COUNT(*)::int AS total FROM sessions s WHERE ${countFilters.join(" AND ")}`,
+        countParams,
+      ),
+    ]);
+
+    return { items: rows.rows, total: (count.rows[0] as { total: number }).total };
+  });
+
+  // Full analytics for one app
+  app.get("/apps/:id/analytics", {
+    preHandler: requireAdmin,
+    schema: {
+      params: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { type: "string" } },
+      },
+      querystring: {
+        type: "object",
+        properties: {
+          days:        { type: "integer", minimum: 1, maximum: 90, default: 7 },
+          granularity: { type: "string", enum: ["hour", "day"], default: "day" },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const { days = 7, granularity = "day" } = request.query as { days?: number; granularity?: string };
+
+    const check = await app.db.query("SELECT id, name FROM applications WHERE id = $1", [id]);
+    if (check.rows.length === 0) {
+      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
+    }
+
+    const [buckets, byType, summary, topRooms] = await Promise.all([
+      app.db.query(
+        `SELECT date_trunc($1, created_at AT TIME ZONE 'UTC') AS bucket,
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'ended')::int AS ended,
+                COUNT(*) FILTER (WHERE status = 'active')::int AS active
+         FROM sessions
+         WHERE app_id = $2 AND created_at >= NOW() - ($3 || ' days')::interval
+         GROUP BY 1 ORDER BY 1 ASC`,
+        [granularity, id, days],
+      ),
+      app.db.query(
+        `SELECT room_type, COUNT(*)::int AS n
+         FROM sessions
+         WHERE app_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval
+         GROUP BY room_type ORDER BY n DESC`,
+        [id, days],
+      ),
+      app.db.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE status = 'ended')::int AS ended,
+                COUNT(*) FILTER (WHERE status = 'active')::int AS active,
+                AVG(EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)))
+                  FILTER (WHERE started_at IS NOT NULL) AS avg_duration_seconds
+         FROM sessions
+         WHERE app_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval`,
+        [id, days],
+      ),
+      app.db.query(
+        `SELECT external_room_id, room_type, status, created_at,
+                EXTRACT(EPOCH FROM (COALESCE(ended_at, NOW()) - started_at)) AS duration_seconds
+         FROM sessions
+         WHERE app_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval
+         ORDER BY created_at DESC LIMIT 5`,
+        [id, days],
+      ),
+    ]);
+
+    const s = summary.rows[0] as { total: number; ended: number; active: number; avg_duration_seconds: string | null };
+    return {
+      period_days: days, granularity,
+      summary: {
+        total: s.total, ended: s.ended, active: s.active,
+        avg_duration_seconds: s.avg_duration_seconds ? Math.round(Number(s.avg_duration_seconds)) : null,
+      },
+      by_type:   byType.rows,
+      buckets:   buckets.rows,
+      top_rooms: topRooms.rows,
+    };
+  });
+
   app.post("/apps/:id/revoke", {
     preHandler: requireAdmin,
     schema: {

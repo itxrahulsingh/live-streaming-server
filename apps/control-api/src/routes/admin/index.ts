@@ -7,15 +7,23 @@ import { roomsRoutes } from "./rooms.js";
 import { webhooksRoutes } from "./webhooks.js";
 import { auditRoutes } from "./audit.js";
 import { nodesAdminRoutes } from "./nodes.js";
+import { statsRoutes } from "./stats.js";
+import { analyticsRoutes } from "./analytics.js";
+import { egressRoutes } from "./egress.js";
+import { testRoutes } from "./test.js";
 
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   // Login endpoint — no JWT required.
   await app.register(authRoutes, { prefix: "/admin/auth" });
 
   // All remaining admin routes share the same prefix; auth enforced per-route via preHandler.
-  await app.register(appsRoutes, { prefix: "/admin" });
-  await app.register(roomsRoutes, { prefix: "/admin" });
-  await app.register(webhooksRoutes, { prefix: "/admin" });
-  await app.register(auditRoutes, { prefix: "/admin" });
-  await app.register(nodesAdminRoutes, { prefix: "/admin" });
+  await app.register(appsRoutes,        { prefix: "/admin" });
+  await app.register(roomsRoutes,       { prefix: "/admin" });
+  await app.register(webhooksRoutes,    { prefix: "/admin" });
+  await app.register(auditRoutes,       { prefix: "/admin" });
+  await app.register(nodesAdminRoutes,  { prefix: "/admin" });
+  await app.register(statsRoutes,       { prefix: "/admin" });
+  await app.register(analyticsRoutes,   { prefix: "/admin" });
+  await app.register(egressRoutes,      { prefix: "/admin" });
+  await app.register(testRoutes,        { prefix: "/admin" });
 }

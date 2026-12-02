@@ -2,6 +2,10 @@
 
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyServerOptions } from "fastify";
 import cors from "@fastify/cors";
+import cookie from "@fastify/cookie";
+import rateLimit from "@fastify/rate-limit";
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
 import type { Pool } from "pg";
 import { loadConfig } from "./config.js";
 import dbPlugin from "./plugins/db.plugin.js";
@@ -43,10 +47,63 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ? rawOrigins.split(",").map(s => s.trim())
     : [/^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/];
   await app.register(cors, {
-    origin: config.nodeEnv === "production" ? origins : true,
+    origin: config.nodeEnv === "production" ? origins : origins,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
     credentials: true,
+  });
+
+  // OpenAPI spec — available at /docs/json (download) and /docs (Swagger UI)
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.0.3",
+      info: {
+        title: "Kliff RTC — Client API",
+        description: "API for mobile apps and web clients to create sessions and obtain LiveKit tokens. Authenticate with your app credential in the Authorization header.",
+        version: "1.0.0",
+        contact: { name: "Kliff RTC Support" },
+      },
+      servers: [
+        { url: "/api/v1", description: "Current version" },
+      ],
+      components: {
+        securitySchemes: {
+          AppCredential: {
+            type: "http",
+            scheme: "bearer",
+            description: "Your application credential issued from the admin panel. Format: `Bearer <credential>`",
+          },
+        },
+      },
+      tags: [
+        { name: "Sessions", description: "Create and manage live sessions" },
+        { name: "Tokens",   description: "Issue short-lived LiveKit access tokens" },
+        { name: "Health",   description: "Service health checks" },
+      ],
+    },
+  });
+  await app.register(swaggerUi, {
+    routePrefix: "/docs",
+    uiConfig: { docExpansion: "list", deepLinking: true },
+    staticCSP: false,
+  });
+
+  // Cookie parser — must be registered before JWT plugin reads cookies
+  await app.register(cookie);
+
+  // Rate limiting — applied globally; session/token endpoints get tighter per-route limits below.
+  await app.register(rateLimit, {
+    global: true,
+    max: 300,
+    timeWindow: "1 minute",
+    keyGenerator: (request) => request.ip,
+    errorResponseBuilder: (_request, context) => ({
+      error: {
+        code: "RATE_LIMITED",
+        message: `Too many requests — limit is ${context.max} per ${context.after}. Retry after ${context.after}.`,
+        retry_after: context.after,
+      },
+    }),
   });
 
   await app.register(dbPlugin, { databaseUrl: config.databaseUrl, pool: options.pool });

@@ -4,26 +4,32 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  LayoutDashboard, Video, AppWindow, Server,
-  Webhook, ClipboardList, LogOut, Radio,
+  LayoutDashboard, Video, AppWindow, Server, Users,
+  Webhook, ClipboardList, LogOut, Radio, KeyRound, BookOpen, BarChart2, FileVideo, FlaskConical,
 } from "lucide-react";
-import { clearToken } from "@/lib/auth";
+import { logout } from "@/lib/auth";
 
 const navItems = [
-  { label: "Dashboard",  href: "/dashboard", icon: LayoutDashboard },
-  { label: "Sessions",   href: "/rooms",     icon: Video },
-  { label: "Apps",       href: "/apps",      icon: AppWindow },
-  { label: "Nodes",      href: "/nodes",     icon: Server },
-  { label: "Webhooks",   href: "/webhooks",  icon: Webhook },
-  { label: "Audit log",  href: "/audit",     icon: ClipboardList },
+  { label: "Dashboard",      href: "/dashboard",     icon: LayoutDashboard },
+  { label: "Sessions",       href: "/rooms",         icon: Video },
+  { label: "Participants",   href: "/participants",   icon: Users },
+  { label: "Egress",         href: "/egress",        icon: FileVideo },
+  { label: "Apps",           href: "/apps",          icon: AppWindow },
+  { label: "Nodes",          href: "/nodes",         icon: Server },
+  { label: "Analytics",      href: "/analytics",     icon: BarChart2 },
+  { label: "Token decoder",  href: "/tokens",        icon: KeyRound },
+  { label: "Webhooks",       href: "/webhooks",      icon: Webhook },
+  { label: "Audit log",      href: "/audit",         icon: ClipboardList },
+  { label: "Developer docs", href: "/developer",     icon: BookOpen },
+  { label: "Test room",      href: "/test-room",     icon: FlaskConical },
 ];
 
 export default function NavSidebar() {
   const pathname = usePathname();
   const router = useRouter();
 
-  function logout() {
-    clearToken();
+  async function handleLogout() {
+    await logout();
     router.push("/login");
   }
 
@@ -54,7 +60,7 @@ export default function NavSidebar() {
       </nav>
 
       <div className="sidebar-footer">
-        <button onClick={logout}>
+        <button onClick={() => void handleLogout()}>
           <LogOut size={16} strokeWidth={1.75} />
           Sign out
         </button>

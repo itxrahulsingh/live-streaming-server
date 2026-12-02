@@ -22,28 +22,34 @@ async function handleResponse<T>(res: Response): Promise<T> {
     const body = await res.json() as { error?: { code?: string; message?: string } };
     code = body.error?.code ?? code;
     message = body.error?.message ?? message;
-  } catch {
-    // ignore parse failure
-  }
+  } catch { /* ignore parse failure */ }
   throw new ApiError(res.status, code, message);
 }
 
-export async function apiPost<T>(path: string, body: unknown, token?: string): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+// credentials: "include" sends the httpOnly cookie automatically on every request.
+// No token is read from JS — the browser handles it, invisible to XSS.
 
+export async function apiPost<T>(path: string, body: unknown, _token?: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers,
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify(body),
   });
   return handleResponse<T>(res);
 }
 
-export async function apiGet<T>(path: string, token?: string): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (token) headers["Authorization"] = `Bearer ${token}`;
+export async function apiGet<T>(path: string, _token?: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    credentials: "include",
+  });
+  return handleResponse<T>(res);
+}
 
-  const res = await fetch(`${BASE}${path}`, { headers });
+export async function apiDelete<T>(path: string, _token?: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "DELETE",
+    credentials: "include",
+  });
   return handleResponse<T>(res);
 }

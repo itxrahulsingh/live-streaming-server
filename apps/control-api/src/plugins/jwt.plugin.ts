@@ -33,9 +33,13 @@ export default fp(async function jwtPlugin(app: FastifyInstance) {
   await app.register(jwt, {
     secret: config.adminJwtSecret,
     sign: { expiresIn: "8h" },
+    // Cookie extraction — @fastify/jwt will pull the token from the cookie when present.
+    cookie: { cookieName: "kliff_admin_token", signed: false },
   });
 
   app.decorate("verifyAdmin", async function (request: FastifyRequest): Promise<AdminJwtPayload> {
+    // jwtVerify checks cookie first (via the cookie option above), then Authorization header.
+    // This keeps Swagger UI / Postman / curl working with Bearer tokens too.
     await request.jwtVerify();
     return request.user as AdminJwtPayload;
   });
