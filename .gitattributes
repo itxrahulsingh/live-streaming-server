@@ -1,0 +1,27 @@
+# Auto-detect text files and normalise line endings to LF on commit
+* text=auto eol=lf
+
+# Force LF for shell scripts, SQL, configs
+*.sh   text eol=lf
+*.sql  text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.json text eol=lf
+*.ts   text eol=lf
+*.tsx  text eol=lf
+*.css  text eol=lf
+*.md   text eol=lf
+*.env.example text eol=lf
+Dockerfile text eol=lf
+
+# Treat these as binary — never mangle them
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.otf  binary
+*.zip  binary
+*.tar.gz binary

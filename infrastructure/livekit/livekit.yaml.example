@@ -1,0 +1,28 @@
+# Copy to livekit.yaml on each media node and replace placeholders securely.
+# Validate this file against the exact LiveKit server version you pin.
+port: 7880
+log_level: info
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: true
+
+redis:
+  address: redis.internal:6379
+  password: REPLACE_WITH_SECRET
+
+keys:
+  REPLACE_WITH_API_KEY: REPLACE_WITH_API_SECRET
+
+turn:
+  enabled: true
+  domain: turn.example.com
+  tls_port: 5349
+  udp_port: 3478
+  cert_file: /etc/livekit/certs/fullchain.pem
+  key_file: /etc/livekit/certs/privkey.pem
+
+# Bind metrics only to a private interface / firewall allowlist.
+prometheus_port: 6789

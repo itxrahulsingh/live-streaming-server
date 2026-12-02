@@ -1,0 +1,30 @@
+# Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
+# Local development LiveKit config — not for production use.
+# Secrets are injected via LiveKit's environment variable support:
+#   LIVEKIT_KEYS env var overrides the keys block.
+#   See: https://docs.livekit.io/home/self-hosting/deployment/#environment-variables
+
+port: 7880
+log_level: info
+
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 50200
+  use_external_ip: false
+
+# Redis address — matches the redis service name in docker-compose.dev.yml.
+# Password injected via LIVEKIT_REDIS_PASSWORD env var (LiveKit supports this).
+redis:
+  address: redis:6379
+
+room:
+  empty_timeout: 300
+  departure_timeout: 20
+
+# Webhook delivery — api_key must match one of the keys in LIVEKIT_KEYS env var.
+# Uncomment and set after confirming the key name matches.
+# webhook:
+#   urls:
+#     - http://control-api:8080/webhooks/livekit
+#   api_key: devkey

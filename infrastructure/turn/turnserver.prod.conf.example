@@ -1,0 +1,34 @@
+# Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
+# Coturn production config for Hetzner. Never commit secrets.
+# Copy to /etc/coturn/turnserver.conf on the TURN host.
+
+listening-port=3478
+tls-listening-port=5349
+listening-ip=0.0.0.0
+
+# Server's public IP
+relay-ip=REPLACE_PUBLIC_IP
+external-ip=REPLACE_PUBLIC_IP
+
+realm=REPLACE_TURN_DOMAIN
+server-name=kliff-rtc-turn
+
+# TLS certificates — same cert as the domain if using a shared cert.
+cert=/etc/letsencrypt/live/REPLACE_TURN_DOMAIN/fullchain.pem
+pkey=/etc/letsencrypt/live/REPLACE_TURN_DOMAIN/privkey.pem
+
+# LiveKit uses TURN with time-limited HMAC credentials derived from this secret.
+static-auth-secret=REPLACE_TURN_SECRET
+
+# Relay port range — open these in the firewall (UDP).
+min-port=49152
+max-port=65535
+
+# Security hardening
+no-multicast-peers
+no-loopback-peers
+fingerprint
+lt-cred-mech
+
+log-file=/var/log/coturn/turnserver.log
+pidfile=/var/run/coturn/turnserver.pid

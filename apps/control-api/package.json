@@ -1,0 +1,31 @@
+{
+  "name": "@kliff-technologies/rtc-control-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.13.1 <27"
+  },
+  "scripts": {
+    "dev": "node --env-file=../../.env --import tsx --watch src/server.ts",
+    "build": "tsc -p tsconfig.json && node scripts/copy-migrations.mjs",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "tsx --test src/**/*.test.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "10.0.2",
+    "@fastify/jwt": "9.1.0",
+    "fastify": "5.12.8",
+    "fastify-plugin": "5.0.1",
+    "ioredis": "5.6.1",
+    "livekit-server-sdk": "2.20.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/pg": "8.11.14",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2"
+  }
+}

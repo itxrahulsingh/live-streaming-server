@@ -1,0 +1,75 @@
+# ── Secrets & environment ──────────────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# ── Node.js ────────────────────────────────────────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.npm/
+
+# ── TypeScript build output ────────────────────────────────────────────────────
+dist/
+build/
+*.tsbuildinfo
+
+# ── Next.js ────────────────────────────────────────────────────────────────────
+.next/
+out/
+apps/admin-panel/.next/
+apps/admin-panel/out/
+
+# ── Docker ─────────────────────────────────────────────────────────────────────
+# Keep docker-compose files; ignore local override files
+docker-compose.override.yml
+docker-compose.local.yml
+
+# ── Database / volumes ─────────────────────────────────────────────────────────
+*.sql.bak
+*.dump
+pgdata/
+redisdata/
+
+# ── OS & editors ───────────────────────────────────────────────────────────────
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# ── Logs ───────────────────────────────────────────────────────────────────────
+logs/
+*.log
+livekit-*.log
+
+# ── Certificates (self-signed dev certs) ──────────────────────────────────────
+infrastructure/nginx/certs/
+infrastructure/turn/certs/
+
+# ── Backups produced by scripts/backup.sh ─────────────────────────────────────
+backups/
+
+# ── Misc ───────────────────────────────────────────────────────────────────────
+*.zip
+*.tar.gz
+*.tgz
+.cache/
+.turbo/
+coverage/

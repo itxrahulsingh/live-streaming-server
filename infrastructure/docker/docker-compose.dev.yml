@@ -1,0 +1,142 @@
+# Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
+# Local development stack — not for production use.
+# Copy .env.example to .env and fill in all required values before running.
+
+services:
+  postgres:
+    image: postgres:17.5-alpine
+    container_name: kliff-postgres
+    environment:
+      POSTGRES_DB: kliff_rtc
+      POSTGRES_USER: kliff_rtc
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kliff_rtc -d kliff_rtc"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:8.12.0-alpine
+    container_name: kliff-redis
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD}"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: kliff-livekit
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    environment:
+      # LiveKit reads LIVEKIT_KEYS as "key: secret" and merges with the config keys block.
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}"
+      # Redis password injected separately — LiveKit merges this into the redis block.
+      LIVEKIT_REDIS_PASSWORD: ${REDIS_PASSWORD}
+    ports:
+      # HTTP/WebSocket signalling
+      - "127.0.0.1:7880:7880"
+      # TCP media fallback
+      - "127.0.0.1:7881:7881"
+      # UDP media — wide range for RTC packets
+      - "50000-50200:50000-50200/udp"
+    volumes:
+      - ../../infrastructure/livekit/livekit.dev.yaml:/etc/livekit/livekit.yaml:ro
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  coturn:
+    image: coturn/coturn:4.19.2
+    container_name: kliff-coturn
+    network_mode: host
+    command:
+      - "--listening-port=3478"
+      - "--realm=turn.local"
+      - "--static-auth-secret=${TURN_SECRET:?Set TURN_SECRET}"
+      - "--no-multicast-peers"
+      - "--log-file=stdout"
+      - "--no-stdout-log"
+    restart: unless-stopped
+
+  srs:
+    image: ossrs/srs:v8.0.74
+    container_name: kliff-srs
+    ports:
+      - "127.0.0.1:1935:1935"   # RTMP ingest (LiveKit egress writes here)
+      - "127.0.0.1:8935:8080"   # HLS/HTTP playback
+      - "127.0.0.1:8085:8085"   # SRS HTTP API
+    volumes:
+      - ../../infrastructure/srs/srs.dev.conf:/usr/local/srs/conf/srs.conf:ro
+    restart: unless-stopped
+
+  control-api:
+    container_name: kliff-control-api
+    build:
+      context: ../../apps/control-api
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: development
+      HOST: 0.0.0.0
+      PORT: 8080
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://kliff_rtc:${DB_PASSWORD}@postgres:5432/kliff_rtc
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      LIVEKIT_URL: ${LIVEKIT_EXTERNAL_URL:-ws://localhost:7880}
+      LIVEKIT_API_URL: http://livekit:7880
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
+      LIVEKIT_WEBHOOK_SECRET: ${LIVEKIT_WEBHOOK_SECRET:-}
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET:?Set API_TOKEN_SECRET}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET}
+      NODE_AGENT_SECRET: ${NODE_AGENT_SECRET:-}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health/live').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  admin-panel:
+    container_name: kliff-admin-panel
+    build:
+      context: ../../apps/admin-panel
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_CONTROL_API_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - control-api
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+
+networks:
+  default:
+    name: kliff-rtc-dev

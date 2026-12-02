@@ -1,0 +1,116 @@
+# Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
+# Hetzner production stack.
+# - All data services are on the internal Docker network only (no host-bound ports).
+# - TLS is terminated by Nginx on the host (not in Docker).
+# - LiveKit uses host networking for correct UDP/ICE behaviour.
+# - Coturn uses host networking for TURN relay.
+# - Run as a dedicated non-root service account on the host.
+#
+# Deploy steps: see docs/03-hetzner-deployment.md
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: kliff_rtc
+      POSTGRES_USER: kliff_rtc
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No host port — only reachable from within the Docker network.
+    networks:
+      - internal
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kliff_rtc -d kliff_rtc"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --appendonly yes
+      - --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+      - --bind 0.0.0.0
+      - --protected-mode no
+    volumes:
+      - redisdata:/data
+    networks:
+      - internal
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  control-api:
+    image: ${REGISTRY:-ghcr.io/kliff-technologies}/rtc-control-api:${IMAGE_TAG:-latest}
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://kliff_rtc:${DB_PASSWORD}@postgres:5432/kliff_rtc
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      LIVEKIT_URL: ${LIVEKIT_URL:?Set LIVEKIT_URL}
+      LIVEKIT_API_URL: ${LIVEKIT_API_URL:?Set LIVEKIT_API_URL}
+      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}
+      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}
+      LIVEKIT_WEBHOOK_SECRET: ${LIVEKIT_WEBHOOK_SECRET:?Set LIVEKIT_WEBHOOK_SECRET}
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET:?Set API_TOKEN_SECRET}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET}
+      NODE_AGENT_SECRET: ${NODE_AGENT_SECRET:-}
+    # Exposed only on loopback — Nginx proxies from 443.
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  admin-panel:
+    image: ${REGISTRY:-ghcr.io/kliff-technologies}/rtc-admin-panel:${IMAGE_TAG:-latest}
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_CONTROL_API_URL: ${NEXT_PUBLIC_CONTROL_API_URL:?Set NEXT_PUBLIC_CONTROL_API_URL}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - control-api
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+networks:
+  internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
