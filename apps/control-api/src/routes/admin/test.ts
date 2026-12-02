@@ -47,36 +47,49 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
     }
 
-    // Idempotency: reuse existing pending/active session for same room
+    // Test lab: always reuse the latest session for the same room ID, reactivating if ended.
+    // This lets multiple tabs share a Room ID even after everyone left.
     const existing = await app.db.query(
-      `SELECT id, livekit_room_name FROM sessions
-       WHERE app_id = $1 AND external_room_id = $2 AND status NOT IN ('ended','error')
+      `SELECT id, rtc_room_name FROM sessions
+       WHERE app_id = $1 AND external_room_id = $2
        ORDER BY created_at DESC LIMIT 1`,
       [body.app_id, body.external_room_id],
     );
     if (existing.rows.length > 0) {
-      const row = existing.rows[0] as { id: string; livekit_room_name: string };
-      return reply.send({ session_id: row.id, livekit_room_name: row.livekit_room_name });
+      const row = existing.rows[0] as { id: string; rtc_room_name: string };
+      // Reactivate so tokens can be issued again
+      await app.db.query(
+        `UPDATE sessions SET status = 'active', ended_at = NULL, updated_at = NOW() WHERE id = $1`,
+        [row.id],
+      );
+      // Re-create the media room (no-op if already exists)
+      if (config.livekitApiKey && config.livekitApiSecret) {
+        try {
+          const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
+          await svc.createRoom({ name: row.rtc_room_name });
+        } catch { /* room may already exist */ }
+      }
+      return reply.send({ session_id: row.id, room_name: row.rtc_room_name });
     }
 
-    const livekitRoomName = `${body.room_type}-${randomBytes(8).toString("hex")}`;
+    const rtcRoomName = `${body.room_type}-${randomBytes(8).toString("hex")}`;
     const session = await createSession(app.db, {
       appId:           body.app_id,
       externalRoomId:  body.external_room_id,
       roomType:        body.room_type as RoomType,
-      livekitRoomName,
+      rtcRoomName,
       hostUserId:      body.host_user_id,
       ...(body.max_participants !== undefined && { maxParticipants: body.max_participants }),
       idempotencyKey:  randomBytes(8).toString("hex"),
     });
 
-    // Create the LiveKit room immediately
+    // Pre-create the media room
     if (config.livekitApiKey && config.livekitApiSecret) {
       try {
         const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
-        await svc.createRoom({ name: session.livekitRoomName });
+        await svc.createRoom({ name: session.rtcRoomName });
       } catch (err) {
-        request.log.warn({ err }, "failed to pre-create LiveKit room (test)");
+        request.log.warn({ err }, "failed to pre-create media room (test)");
       }
     }
 
@@ -85,10 +98,10 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
       [session.id],
     );
 
-    return reply.send({ session_id: session.id, livekit_room_name: session.livekitRoomName });
+    return reply.send({ session_id: session.id, room_name: session.rtcRoomName });
   });
 
-  // Issue a LiveKit token for a test participant (admin only)
+  // Issue a media token for a test participant (admin only)
   app.post("/test-token", {
     preHandler: requireAdmin,
     schema: {
@@ -110,14 +123,14 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
     };
 
     const result = await app.db.query(
-      "SELECT livekit_room_name, status FROM sessions WHERE id = $1",
+      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
       [session_id],
     );
     if (result.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
 
-    const session = result.rows[0] as { livekit_room_name: string; status: string };
+    const session = result.rows[0] as { rtc_room_name: string; status: string };
     if (!["active", "pending"].includes(session.status)) {
       return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
     }
@@ -137,7 +150,7 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
 
     at.addGrant({
       roomJoin:         true,
-      room:             session.livekit_room_name,
+      room:             session.rtc_room_name,
       canPublish,
       canSubscribe:     true,
       canPublishData:   canPublish,
@@ -147,9 +160,8 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
 
     const token = await at.toJwt();
 
-    // Use external LiveKit URL so the browser can reach it
-    const livekitUrl = process.env["LIVEKIT_EXTERNAL_URL"] ?? config.livekitApiUrl.replace("http://", "ws://").replace("https://", "wss://");
+    const serverUrl = process.env["LIVEKIT_EXTERNAL_URL"] ?? config.livekitApiUrl.replace("http://", "ws://").replace("https://", "wss://");
 
-    return reply.send({ token, livekit_url: livekitUrl, identity, role, can_publish: canPublish });
+    return reply.send({ token, server_url: serverUrl, identity, role, can_publish: canPublish });
   });
 }

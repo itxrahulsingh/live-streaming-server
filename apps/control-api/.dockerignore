@@ -4,3 +4,8 @@ coverage
 .env
 .env.*
 *.log
+*.test.ts
+**/*.test.ts
+.git
+.gitignore
+README.md

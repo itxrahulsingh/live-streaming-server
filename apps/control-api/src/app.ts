@@ -10,6 +10,7 @@ import type { Pool } from "pg";
 import { loadConfig } from "./config.js";
 import dbPlugin from "./plugins/db.plugin.js";
 import jwtPlugin from "./plugins/jwt.plugin.js";
+import redisPlugin from "./plugins/redis.plugin.js";
 import { healthRoutes } from "./routes/health.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { webhookRoutes } from "./routes/webhooks.js";
@@ -36,7 +37,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     requestTimeout: 30_000,
     connectionTimeout: 5_000,
     routerOptions: { maxParamLength: 200 },
-    trustProxy: false,
+    // Trust the first proxy hop in production (Nginx/Caddy/load-balancer).
+    // Set TRUST_PROXY=false to disable, or a specific IP/CIDR to restrict.
+    trustProxy: process.env["TRUST_PROXY"] !== "false",
     genReqId: () => crypto.randomUUID(),
   });
 
@@ -53,13 +56,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     credentials: true,
   });
 
-  // OpenAPI spec — available at /docs/json (download) and /docs (Swagger UI)
+  // OpenAPI spec — available at /docs/json (download) and /docs (Swagger UI).
+  // Only client-facing routes are included; admin and internal routes are hidden.
   await app.register(swagger, {
+    transformObject(documentObject) {
+      const doc = documentObject as Record<string, unknown>;
+      const spec = ("openapiObject" in doc ? doc["openapiObject"] : doc["swaggerObject"]) as Record<string, unknown>;
+      const paths = spec?.["paths"] as Record<string, unknown> | undefined;
+      if (paths) {
+        for (const url of Object.keys(paths)) {
+          if (url.startsWith("/admin") || url.startsWith("/internal") || url.startsWith("/webhooks")) {
+            delete paths[url];
+          }
+        }
+      }
+      return spec;
+    },
     openapi: {
       openapi: "3.0.3",
       info: {
         title: "Kliff RTC — Client API",
-        description: "API for mobile apps and web clients to create sessions and obtain LiveKit tokens. Authenticate with your app credential in the Authorization header.",
+        description: "API for mobile apps and web clients to create sessions and obtain RTC tokens. Authenticate with your app credential in the Authorization header.",
         version: "1.0.0",
         contact: { name: "Kliff RTC Support" },
       },
@@ -77,7 +94,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       },
       tags: [
         { name: "Sessions", description: "Create and manage live sessions" },
-        { name: "Tokens",   description: "Issue short-lived LiveKit access tokens" },
+        { name: "Tokens",   description: "Issue short-lived RTC access tokens" },
         { name: "Health",   description: "Service health checks" },
       ],
     },
@@ -108,6 +125,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(dbPlugin, { databaseUrl: config.databaseUrl, pool: options.pool });
   await app.register(jwtPlugin);
+  await app.register(redisPlugin);
 
   await app.register(healthRoutes);
   await app.register(sessionRoutes, { prefix: "/api/v1" });

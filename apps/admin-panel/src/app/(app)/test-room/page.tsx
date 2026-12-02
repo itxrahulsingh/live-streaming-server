@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
-// Developer Test Lab — in-browser LiveKit testing for all call types with live diagnostics.
+// Developer Test Lab — in-browser RTC testing for all call types with live diagnostics.
 "use client";
 
 import { useState, useCallback, useEffect, useRef } from "react";
@@ -18,8 +18,8 @@ import { apiGet, apiPost } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 
 type AppOption = { id: string; name: string };
-type SessionResult = { session_id: string; livekit_room_name: string };
-type TokenResult = { token: string; livekit_url: string; role: string };
+type SessionResult = { session_id: string; room_name: string };
+type TokenResult = { token: string; server_url: string; role: string };
 
 type Stats = {
   bytesSent: number; bytesReceived: number;
@@ -84,12 +84,12 @@ function ParticipantTile({ participant, isLocal }: { participant: Participant; i
       setQuality(q === 3 ? "excellent" : q === 2 ? "good" : q === 1 ? "poor" : q === 0 ? "lost" : "unknown");
     }
     update();
-    participant.on(RoomEvent.ConnectionQualityChanged as unknown as string, update);
-    participant.on("trackPublished", update);
-    participant.on("trackUnpublished", update);
-    participant.on("trackMuted", update);
-    participant.on("trackUnmuted", update);
-    participant.on("trackSubscribed", update);
+    participant.on("connectionQualityChanged" as Parameters<typeof participant.on>[0], update);
+    participant.on("trackPublished" as Parameters<typeof participant.on>[0], update);
+    participant.on("trackUnpublished" as Parameters<typeof participant.on>[0], update);
+    participant.on("trackMuted" as Parameters<typeof participant.on>[0], update);
+    participant.on("trackUnmuted" as Parameters<typeof participant.on>[0], update);
+    participant.on("trackSubscribed" as Parameters<typeof participant.on>[0], update);
     return () => { participant.removeAllListeners(); };
   }, [participant]);
 
@@ -190,7 +190,7 @@ export default function TestLabPage() {
   const [step, setStep] = useState<"config" | "joining" | "in-room">("config");
   const [error, setError] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [livekitRoom, setLivekitRoom] = useState<string | null>(null);
+  const [rtcRoom, setLivekitRoom] = useState<string | null>(null);
   const [tokenInfo, setTokenInfo] = useState<TokenResult | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
 
@@ -296,7 +296,7 @@ export default function TestLabPage() {
         adminToken,
       );
       setSessionId(sess.session_id);
-      setLivekitRoom(sess.livekit_room_name);
+      setLivekitRoom(sess.room_name);
 
       const tok = await apiPost<TokenResult>(
         "/admin/test-token",
@@ -344,7 +344,7 @@ export default function TestLabPage() {
         video: !audioOnly && role !== "viewer",
       });
 
-      await room.connect(tok.livekit_url, tok.token, { autoSubscribe: true });
+      await room.connect(tok.server_url, tok.token, { autoSubscribe: true });
       roomRef.current = room;
       setConnected(true);
 
@@ -406,7 +406,7 @@ export default function TestLabPage() {
               </span>
             </h1>
             <div className="subtitle" style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
-              {livekitRoom} · {allParticipants.length} participant{allParticipants.length !== 1 ? "s" : ""} · role: {role}
+              {rtcRoom} · {allParticipants.length} participant{allParticipants.length !== 1 ? "s" : ""} · role: {role}
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -429,7 +429,7 @@ export default function TestLabPage() {
         <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
           {[
             { k: "sid", label: "Session ID", val: sessionId! },
-            { k: "room", label: "LiveKit room", val: livekitRoom! },
+            { k: "room", label: "Room", val: rtcRoom! },
             { k: "token", label: "Token (truncated)", val: tokenInfo!.token.slice(0, 48) + "…", full: tokenInfo!.token },
           ].map(item => (
             <div key={item.k} style={{ display: "flex", gap: 8, alignItems: "center", background: "var(--bg-panel)", border: "1px solid var(--border)", borderRadius: 7, padding: "6px 10px", flex: "1 1 200px", minWidth: 0 }}>

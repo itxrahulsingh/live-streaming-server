@@ -10,7 +10,7 @@ export type Session = {
   appId: string;
   externalRoomId: string;
   roomType: RoomType;
-  livekitRoomName: string;
+  rtcRoomName: string;
   status: SessionStatus;
   hostUserId: string;
   maxParticipants: number | null;
@@ -25,7 +25,7 @@ export type NewSession = {
   appId: string;
   externalRoomId: string;
   roomType: RoomType;
-  livekitRoomName: string;
+  rtcRoomName: string;
   hostUserId: string;
   maxParticipants?: number;
   idempotencyKey?: string;
@@ -37,7 +37,7 @@ function rowToSession(row: Record<string, unknown>): Session {
     appId: row["app_id"] as string,
     externalRoomId: row["external_room_id"] as string,
     roomType: row["room_type"] as RoomType,
-    livekitRoomName: row["livekit_room_name"] as string,
+    rtcRoomName: row["rtc_room_name"] as string,
     status: row["status"] as SessionStatus,
     hostUserId: row["host_user_id"] as string,
     maxParticipants: row["max_participants"] as number | null,
@@ -55,14 +55,14 @@ export async function createSession(
 ): Promise<Session> {
   const result = await pool.query(
     `INSERT INTO sessions
-      (app_id, external_room_id, room_type, livekit_room_name, host_user_id, max_participants, idempotency_key)
+      (app_id, external_room_id, room_type, rtc_room_name, host_user_id, max_participants, idempotency_key)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING *`,
     [
       data.appId,
       data.externalRoomId,
       data.roomType,
-      data.livekitRoomName,
+      data.rtcRoomName,
       data.hostUserId,
       data.maxParticipants ?? null,
       data.idempotencyKey ?? null,

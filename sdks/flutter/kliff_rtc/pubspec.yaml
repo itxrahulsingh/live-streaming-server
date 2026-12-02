@@ -1,0 +1,22 @@
+name: kliff_rtc
+description: Flutter adapter for the Kliff RTC platform. Drop-in replacement for Agora RTC.
+version: 0.1.0
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.10.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  livekit_client: ^2.4.0
+  http: ^1.2.0
+  meta: ^1.11.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  # no assets — pure Dart library

@@ -21,10 +21,10 @@ type EgressJob = {
   output_url: string | null; started_by: string; error: string | null;
   started_at: string; ended_at: string | null;
   // joined from sessions + applications
-  livekit_room_name: string; app_name: string; room_type: string;
+  rtc_room_name: string; app_name: string; room_type: string;
 };
 
-type SessionOption = { id: string; livekit_room_name: string; app_name: string; room_type: string };
+type SessionOption = { id: string; rtc_room_name: string; app_name: string; room_type: string };
 
 const ROOM_TYPE_LABEL: Record<string, string> = {
   one_to_one: "1-to-1", group_call: "Group", voice_room: "Voice",
@@ -68,7 +68,7 @@ function EgressDrawer({ job, onClose, onAction }: { job: EgressJob; onClose: () 
     setBusy(true); setMsg(null);
     try {
       await apiPost(`/admin/egress/${job.egress_id}/sync`, {}, getToken()!);
-      setMsg("Status synced from LiveKit");
+      setMsg("Status synced");
       onAction();
     } catch (e: unknown) { setMsg((e as Error).message); }
     finally { setBusy(false); }
@@ -98,7 +98,7 @@ function EgressDrawer({ job, onClose, onAction }: { job: EgressJob; onClose: () 
             <span className="detail-label">Status</span>
             <span><span className={`badge ${st.cls}`} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>{st.icon}{job.status}</span></span>
             <span className="detail-label">Room</span>
-            <span className="mono" style={{ fontSize: 12 }}>{job.livekit_room_name}</span>
+            <span className="mono" style={{ fontSize: 12 }}>{(job as unknown as Record<string,string>)["rtc_room_name"] ?? job.session_id}</span>
             <span className="detail-label">App</span>
             <span>{job.app_name} <span className="badge badge-gray">{ROOM_TYPE_LABEL[job.room_type] ?? job.room_type}</span></span>
             <span className="detail-label">Layout</span>
@@ -158,6 +158,8 @@ function EgressDrawer({ job, onClose, onAction }: { job: EgressJob; onClose: () 
   );
 }
 
+type StorageStatus = { configured: boolean; type: string; bucket?: string; region?: string; endpoint?: string | null; force_path_style?: boolean; message?: string };
+
 function StartEgressModal({ sessions, onClose, onStarted }: {
   sessions: SessionOption[]; onClose: () => void; onStarted: () => void;
 }) {
@@ -165,17 +167,25 @@ function StartEgressModal({ sessions, onClose, onStarted }: {
   const [type, setType] = useState<"room_composite" | "track_composite" | "rtmp_relay">("room_composite");
   const [layout, setLayout] = useState("speaker");
   const [outputMode, setOutputMode] = useState<"file" | "rtmp" | "both" | "srs">("srs");
-  const [filePath, setFilePath] = useState("recordings/{room_name}/{time}.mp4");
+  const [filename, setFilename] = useState("recordings/{room_name}/{time}.mp4");
   const [rtmpUrl, setRtmpUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [storage, setStorage] = useState<StorageStatus | null>(null);
+
+  useEffect(() => {
+    apiGet<StorageStatus>("/admin/egress/storage", getToken()!).then(setStorage).catch(() => {});
+  }, []);
 
   async function doStart() {
     if (!sessionId) { setErr("Select a session"); return; }
+    if ((outputMode === "file" || outputMode === "both") && !storage?.configured) {
+      setErr("Storage not configured — set STORAGE_TYPE in server environment before recording to file."); return;
+    }
     setBusy(true); setErr(null);
     try {
       const body: Record<string, unknown> = { type, layout };
-      if (outputMode === "file" || outputMode === "both") body.record_to_file = { filepath: filePath };
+      if (outputMode === "file" || outputMode === "both") body.record_to_file = { filename };
       if (outputMode === "rtmp" || outputMode === "both") {
         if (!rtmpUrl) { setErr("Enter an RTMP URL"); setBusy(false); return; }
         body.rtmp_destinations = [{ url: rtmpUrl }];
@@ -198,10 +208,20 @@ function StartEgressModal({ sessions, onClose, onStarted }: {
         <div className="drawer-body">
           {err && <div className="alert alert-error" style={{ marginBottom: 12 }}>{err}</div>}
 
+          {/* Storage status banner */}
+          {storage && (
+            <div className={`alert ${storage.configured ? "alert-info" : "alert-warning"}`} style={{ marginBottom: 14, fontSize: 12 }}>
+              {storage.configured
+                ? <>Storage: <strong>{storage.type.toUpperCase()}</strong> — bucket <code style={{ fontFamily: "var(--font-mono)" }}>{storage.bucket}</code>{storage.endpoint ? ` · ${storage.endpoint}` : ""}</>
+                : <>No storage configured — file recording disabled. Set <code style={{ fontFamily: "var(--font-mono)" }}>STORAGE_TYPE</code> + credentials in server environment.</>
+              }
+            </div>
+          )}
+
           <div className="form-group">
             <label className="form-label">Session</label>
             <select value={sessionId} onChange={e => setSessionId(e.target.value)} className="form-input">
-              {sessions.map(s => <option key={s.id} value={s.id}>{s.app_name} — {s.livekit_room_name}</option>)}
+              {sessions.map(s => <option key={s.id} value={s.id}>{s.app_name} — {s.id.slice(0, 8)}</option>)}
             </select>
           </div>
 
@@ -230,17 +250,17 @@ function StartEgressModal({ sessions, onClose, onStarted }: {
             <label className="form-label">Output destination</label>
             <select value={outputMode} onChange={e => setOutputMode(e.target.value as typeof outputMode)} className="form-input">
               <option value="srs">Push to SRS (local HLS/RTMP)</option>
-              <option value="file">Record to file (S3 or local)</option>
-              <option value="rtmp">Push to external RTMP (YouTube, Twitch…)</option>
-              <option value="both">Record to file + push to external RTMP</option>
+              <option value="file" disabled={!storage?.configured}>Record to configured storage{!storage?.configured ? " (not set up)" : ""}</option>
+              <option value="rtmp">Push to external RTMP (YouTube, Twitch, custom…)</option>
+              <option value="both" disabled={!storage?.configured}>Record + push to RTMP{!storage?.configured ? " (storage not set up)" : ""}</option>
             </select>
           </div>
 
           {(outputMode === "file" || outputMode === "both") && (
             <div className="form-group">
-              <label className="form-label">Output path</label>
-              <input value={filePath} onChange={e => setFilePath(e.target.value)} className="form-input" placeholder="recordings/{room_name}/{time}.mp4" />
-              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>Use s3://bucket/path for S3. Tokens: {"{room_name}"}, {"{time}"}, {"{publisher_identity}"}</div>
+              <label className="form-label">Object name / path in bucket</label>
+              <input value={filename} onChange={e => setFilename(e.target.value)} className="form-input" placeholder="recordings/{room_name}/{time}.mp4" />
+              <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>Tokens: <code style={{ fontFamily: "var(--font-mono)" }}>{"{room_name}"}</code>, <code style={{ fontFamily: "var(--font-mono)" }}>{"{time}"}</code></div>
             </div>
           )}
 
@@ -270,6 +290,7 @@ export default function EgressPage() {
   const [selected, setSelected] = useState<EgressJob | null>(null);
   const [showStart, setShowStart] = useState(false);
   const [activeSessions, setActiveSessions] = useState<SessionOption[]>([]);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
   const limit = 20;
 
   useEffect(() => {
@@ -278,7 +299,10 @@ export default function EgressPage() {
     apiGet<{ items: SessionOption[] }>("/admin/rooms?limit=100&status=active", token)
       .then(r => setActiveSessions(r.items))
       .catch(() => {});
-  }, []);
+    apiGet<StorageStatus>("/admin/egress/storage", token)
+      .then(setStorageStatus)
+      .catch(() => {});
+  }, [router]);
 
   const fetcher = useCallback(async () => {
     const token = getToken();
@@ -317,6 +341,28 @@ export default function EgressPage() {
       </div>
 
       {error && !error.includes("401") && <div className="alert alert-error">{error}</div>}
+
+      {/* Storage status banner */}
+      {storageStatus && !storageStatus.configured && (
+        <div className="alert alert-warning" style={{ marginBottom: 12, gap: 8 }}>
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>
+            <strong>Recording storage not configured.</strong> File recording is disabled.
+            To enable it, set <code style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>STORAGE_TYPE</code> + credentials
+            (S3, Cloudflare R2, Backblaze B2, your own server, or GCS) in the server <code style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>.env</code>.
+            SRS/RTMP streaming still works.
+          </span>
+        </div>
+      )}
+      {storageStatus?.configured && (
+        <div className="alert alert-info" style={{ marginBottom: 12, gap: 8, fontSize: 12 }}>
+          <CheckCircle size={14} style={{ flexShrink: 0, color: "var(--green)" }} />
+          Storage: <strong>{storageStatus.type.toUpperCase()}</strong>
+          {storageStatus.bucket && <> · bucket <code style={{ fontFamily: "var(--font-mono)" }}>{storageStatus.bucket}</code></>}
+          {storageStatus.endpoint && <> · {storageStatus.endpoint}</>}
+        </div>
+      )}
+
       {activeSessions.length === 0 && !loading && (
         <div className="alert alert-warning" style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center" }}>
           <AlertTriangle size={16} /> No active sessions — start a session first to begin recording or streaming.
@@ -393,7 +439,7 @@ export default function EgressPage() {
                             <span style={{ fontSize: 12 }}>{j.egress_type.replace("_", " ")}</span>
                           </div>
                         </td>
-                        <td className="mono" style={{ fontSize: 12 }}>{j.livekit_room_name}</td>
+                        <td className="mono" style={{ fontSize: 12 }}>{j.rtc_room_name}</td>
                         <td>{j.app_name}</td>
                         <td>
                           <span className={`badge ${st.cls}`} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>

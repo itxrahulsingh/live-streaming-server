@@ -46,6 +46,16 @@ export async function apiGet<T>(path: string, _token?: string): Promise<T> {
   return handleResponse<T>(res);
 }
 
+export async function apiPatch<T>(path: string, body: unknown, _token?: string): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify(body),
+  });
+  return handleResponse<T>(res);
+}
+
 export async function apiDelete<T>(path: string, _token?: string): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "DELETE",

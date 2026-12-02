@@ -13,7 +13,7 @@ import Link from "next/link";
 
 type Room = {
   id: string; app_id: string; app_name: string; external_room_id: string;
-  room_type: string; livekit_room_name: string; status: string;
+  room_type: string; rtc_room_name: string; status: string;
   host_user_id: string; max_participants: number | null;
   idempotency_key: string | null;
   started_at: string | null; ended_at: string | null;
@@ -272,7 +272,7 @@ export default function RoomsPage() {
                   <tr key={r.id} onClick={() => setSelected(r)} style={{ cursor: "pointer" }}>
                     <td style={{ fontWeight: 500 }}>{r.app_name}</td>
                     <td><span className="badge badge-blue">{ROOM_TYPE_LABEL[r.room_type] ?? r.room_type}</span></td>
-                    <td className="mono">{r.livekit_room_name}</td>
+                    <td className="mono">{r.rtc_room_name}</td>
                     <td>{statusBadge(r.status)}</td>
                     <td className="mono" style={{ maxWidth: 120, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.host_user_id}</td>
                     <td style={{ color: "var(--text-muted)" }}>{duration(r.started_at, r.ended_at)}</td>
@@ -304,7 +304,7 @@ export default function RoomsPage() {
         open={!!selected}
         onClose={() => setSelected(null)}
         title="Session detail"
-        subtitle={selected?.livekit_room_name}
+        subtitle={selected?.rtc_room_name}
         width={540}
       >
         {selected && (
@@ -312,7 +312,7 @@ export default function RoomsPage() {
             <DetailSection title="Identity">
               <DetailRow label="Session ID"      value={selected.id}                    mono copyable={selected.id} />
               <DetailRow label="External room"   value={selected.external_room_id}       mono copyable={selected.external_room_id} />
-              <DetailRow label="LiveKit room"    value={selected.livekit_room_name}      mono copyable={selected.livekit_room_name} />
+              <DetailRow label="Room ID"    value={selected.rtc_room_name}      mono copyable={selected.rtc_room_name} />
               {selected.idempotency_key && <DetailRow label="Idempotency key" value={selected.idempotency_key} mono copyable={selected.idempotency_key} />}
             </DetailSection>
 

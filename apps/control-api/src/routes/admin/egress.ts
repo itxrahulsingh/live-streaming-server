@@ -6,11 +6,14 @@ import {
   EncodedFileOutput,
   StreamOutput,
   StreamProtocol,
+  S3Upload,
+  GCPUpload,
   type EncodedOutputs,
   type RoomCompositeOptions,
   type TrackCompositeOptions,
 } from "livekit-server-sdk";
-import { loadConfig } from "../../config.js";
+import { loadConfig, type StorageConfig } from "../../config.js";
+import { getAppFeatures } from "../../db/repositories/features.js";
 
 async function requireAdmin(request: FastifyRequest): Promise<void> {
   request.adminUser = await request.server.verifyAdmin(request);
@@ -69,7 +72,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
 
     const [rows, count] = await Promise.all([
       app.db.query(
-        `SELECT ej.*, s.livekit_room_name, s.app_id,
+        `SELECT ej.*, s.rtc_room_name, s.app_id,
                 (SELECT a.name FROM applications a WHERE a.id = s.app_id) AS app_name,
                 s.room_type, s.external_room_id
          FROM egress_jobs ej
@@ -101,7 +104,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     const { egressId } = request.params as { egressId: string };
 
     const result = await app.db.query(
-      `SELECT ej.*, s.livekit_room_name FROM egress_jobs ej
+      `SELECT ej.*, s.rtc_room_name FROM egress_jobs ej
        JOIN sessions s ON s.id = ej.session_id
        WHERE ej.egress_id = $1`,
       [egressId],
@@ -154,15 +157,11 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
           },
           // room_composite / track_composite shared options
           layout: { type: "string", description: "room_composite layout: speaker, grid, mobile, single-speaker" },
-          // Output: record to file (S3 / local path) or push to RTMP
+          // Output: record to configured storage (S3 / GCS set via server env vars)
           record_to_file: {
             type: "object",
             properties: {
-              filepath: { type: "string", description: "Full output path, e.g. s3://bucket/recordings/{room_name}/{time}.mp4" },
-              s3_bucket:        { type: "string" },
-              s3_region:        { type: "string" },
-              s3_access_key:    { type: "string" },
-              s3_secret:        { type: "string" },
+              filename: { type: "string", description: "Object key / file name inside the configured bucket. Supports {room_name} and {time} tokens. Defaults to recordings/{room_name}/{time}.mp4" },
             },
           },
           // RTMP push destinations
@@ -193,7 +192,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     const body = request.body as {
       type: "room_composite" | "track_composite" | "rtmp_relay";
       layout?: string;
-      record_to_file?: { filepath?: string; s3_bucket?: string; s3_region?: string; s3_access_key?: string; s3_secret?: string };
+      record_to_file?: { filename?: string };
       rtmp_destinations?: { url: string; stream_key?: string }[];
       push_to_srs?: boolean;
       audio_only?: boolean;
@@ -201,7 +200,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     };
 
     const sessionResult = await app.db.query(
-      "SELECT livekit_room_name, status FROM sessions WHERE id = $1",
+      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
       [sessionId],
     );
 
@@ -209,20 +208,30 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
 
-    const session = sessionResult.rows[0] as { livekit_room_name: string; status: string };
+    const session = sessionResult.rows[0] as { rtc_room_name: string; status: string };
 
     if (session.status === "ended" || session.status === "error") {
       return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
+    }
+
+    // Check egress feature flag for this app
+    const sessionApp = await app.db.query("SELECT app_id FROM sessions WHERE id = $1", [sessionId]);
+    if (sessionApp.rows.length > 0) {
+      const appId = (sessionApp.rows[0] as { app_id: string }).app_id;
+      const features = await getAppFeatures(app.db, appId);
+      if (features && !features.egress_enabled) {
+        return reply.code(403).send({ error: { code: "FEATURE_DISABLED", message: "Egress/recording is not enabled for this application" } });
+      }
     }
 
     // Build RTMP URL list
     const rtmpUrls: string[] = [];
     if (body.push_to_srs) {
-      rtmpUrls.push(`rtmp://srs:1935/live/${session.livekit_room_name}`);
+      rtmpUrls.push(`rtmp://srs:1935/live/${session.rtc_room_name}`);
     }
     if (body.rtmp_destinations) {
       for (const d of body.rtmp_destinations) {
@@ -241,16 +250,10 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     try {
       const client = egressClient(config);
 
-      // Build output objects
-      const fileOutput = body.record_to_file ? (() => {
-        const f = new EncodedFileOutput();
-        if (body.record_to_file!.s3_bucket) {
-          f.filepath = `s3://${body.record_to_file!.s3_bucket}/${body.record_to_file!.filepath ?? `${session.livekit_room_name}/{time}.mp4`}`;
-        } else {
-          f.filepath = body.record_to_file!.filepath ?? `recordings/${session.livekit_room_name}/{time}.mp4`;
-        }
-        return f;
-      })() : undefined;
+      // Build file output using server-configured storage
+      const fileOutput = body.record_to_file
+        ? buildFileOutput(session.rtc_room_name, body.record_to_file.filename, config.storage)
+        : undefined;
 
       const streamOutput = rtmpUrls.length > 0 ? (() => {
         const s = new StreamOutput();
@@ -273,11 +276,11 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
           audioOnly: body.audio_only ?? false,
           videoOnly: body.video_only ?? false,
         };
-        egressInfo = await client.startRoomCompositeEgress(session.livekit_room_name, outputArg, opts);
+        egressInfo = await client.startRoomCompositeEgress(session.rtc_room_name, outputArg, opts);
       } else {
         // track_composite
         const opts: TrackCompositeOptions = {};
-        egressInfo = await client.startTrackCompositeEgress(session.livekit_room_name, outputArg, opts);
+        egressInfo = await client.startTrackCompositeEgress(session.rtc_room_name, outputArg, opts);
       }
 
       const admin = request.adminUser!;
@@ -310,12 +313,12 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(201).send({
         egress_id: egressInfo.egressId,
         status,
-        room_name: session.livekit_room_name,
+        room_name: session.rtc_room_name,
       });
     } catch (err: unknown) {
       request.log.warn({ err, sessionId }, "failed to start egress");
       const msg = err instanceof Error ? err.message : "Unknown error";
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: `Failed to start egress: ${msg}` } });
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: `Failed to start egress: ${msg}` } });
     }
   });
 
@@ -348,7 +351,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
     }
 
     try {
@@ -357,7 +360,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     } catch (err: unknown) {
       request.log.warn({ err, egressId }, "failed to stop egress");
       const msg = err instanceof Error ? err.message : "Unknown error";
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: `Failed to stop egress: ${msg}` } });
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: `Failed to stop egress: ${msg}` } });
     }
 
     await app.db.query(
@@ -389,7 +392,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     const { egressId } = request.params as { egressId: string };
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
     }
 
     try {
@@ -398,7 +401,7 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
 
       const egressInfo = infos[0];
       if (!egressInfo) {
-        return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Egress not found in LiveKit" } });
+        return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Egress job not found" } });
       }
 
       const live = mapEgressInfo(egressInfo);
@@ -414,7 +417,63 @@ export async function egressRoutes(app: FastifyInstance): Promise<void> {
     } catch (err: unknown) {
       request.log.warn({ err, egressId }, "failed to sync egress");
       const msg = err instanceof Error ? err.message : "Unknown error";
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: `Failed to sync: ${msg}` } });
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: `Failed to sync: ${msg}` } });
     }
   });
+
+  // ── Storage status — tells the UI what storage backend is configured ─────────
+  app.get("/egress/storage", {
+    preHandler: requireAdmin,
+  }, async (_request, reply) => {
+    const s = config.storage;
+    if (s.type === "none") {
+      return reply.send({ configured: false, type: "none", message: "No storage configured. Set STORAGE_TYPE in environment." });
+    }
+    if (s.type === "s3") {
+      return reply.send({
+        configured: true, type: "s3",
+        bucket: s.bucket, region: s.region,
+        endpoint: s.endpoint ?? null,
+        force_path_style: s.forcePathStyle ?? false,
+      });
+    }
+    if (s.type === "gcs") {
+      return reply.send({ configured: true, type: "gcs", bucket: s.bucket });
+    }
+    return reply.send({ configured: false, type: "none" });
+  });
+}
+
+// Build an EncodedFileOutput using server-side storage config — no credentials in the request body.
+function buildFileOutput(roomName: string, filename: string | undefined, storage: StorageConfig): EncodedFileOutput {
+  const f = new EncodedFileOutput();
+  const key = (filename ?? `recordings/${roomName}/{time}.mp4`)
+    .replace("{room_name}", roomName)
+    .replace("{time}", new Date().toISOString().replace(/[:.]/g, "-"));
+
+  if (storage.type === "s3") {
+    const s3 = new S3Upload();
+    s3.accessKey = storage.accessKey;
+    s3.secret = storage.secret;
+    s3.region = storage.region;
+    s3.bucket = storage.bucket;
+    if (storage.endpoint) s3.endpoint = storage.endpoint;
+    if (storage.forcePathStyle) s3.forcePathStyle = storage.forcePathStyle;
+    f.output = { case: "s3", value: s3 };
+    f.filepath = key;
+    return f;
+  }
+
+  if (storage.type === "gcs") {
+    const gcs = new GCPUpload();
+    gcs.bucket = storage.bucket;
+    gcs.credentials = storage.credentials;
+    f.output = { case: "gcp", value: gcs };
+    f.filepath = key;
+    return f;
+  }
+
+  // No storage — use a local path (useful for dev/test with egress container volume)
+  f.filepath = `/recordings/${key}`;
+  return f;
 }

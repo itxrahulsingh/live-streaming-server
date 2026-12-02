@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
+import { AccessToken, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { verifyCredential } from "../db/repositories/applications.js";
 import {
   createSession,
@@ -10,7 +10,9 @@ import {
   findSessionByIdempotencyKey,
   type RoomType,
 } from "../db/repositories/sessions.js";
+import { getAppFeatures, checkRoomTypeAllowed } from "../db/repositories/features.js";
 import { loadConfig } from "../config.js";
+import { checkRateLimit, DEFAULT_RATE_LIMITS } from "../services/app-rate-limiter.js";
 
 const ROOM_TYPES = new Set<RoomType>([
   "one_to_one",
@@ -58,7 +60,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           type: "object",
           properties: {
             session_id:        { type: "string", format: "uuid", description: "Platform session ID — store this, you need it to issue tokens" },
-            livekit_room_name: { type: "string", description: "LiveKit room name (internal, used to validate tokens)" },
+            room_name:         { type: "string", description: "Internal room name (used to validate tokens)" },
             status:            { type: "string", enum: ["pending", "active", "ended", "error"] },
             created_at:        { type: "string", format: "date-time" },
           },
@@ -90,6 +92,15 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       host_user_id: string; max_participants?: number; idempotency_key?: string;
     };
 
+    // Per-app rate limit check
+    const rlResult = await checkRateLimit(app_.redis, credential.id, "sessions", DEFAULT_RATE_LIMITS);
+    if (!rlResult.allowed) {
+      return reply.code(429)
+        .header("Retry-After", String(rlResult.retryAfter))
+        .header("X-RateLimit-Reset", String(rlResult.resetAt))
+        .send({ error: { code: "RATE_LIMITED", message: `Session creation limit exceeded. Retry after ${rlResult.retryAfter}s.` } });
+    }
+
     if (!ROOM_TYPES.has(body.room_type as RoomType)) {
       return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid room_type" } });
     }
@@ -98,12 +109,24 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(403).send({ error: { code: "FORBIDDEN", message: "app_id does not match credential" } });
     }
 
+    // Feature enforcement
+    const features = await getAppFeatures(app_.db, credential.id);
+    if (features) {
+      const roomTypeErr = checkRoomTypeAllowed(features, body.room_type);
+      if (roomTypeErr) return reply.code(403).send({ error: { code: "FEATURE_DISABLED", message: roomTypeErr } });
+      if (features.max_participants !== null && body.max_participants !== undefined) {
+        if (body.max_participants > features.max_participants) {
+          return reply.code(403).send({ error: { code: "FEATURE_DISABLED", message: `max_participants cannot exceed ${features.max_participants} for this application` } });
+        }
+      }
+    }
+
     if (body.idempotency_key) {
       const existing = await findSessionByIdempotencyKey(app_.db, credential.id, body.idempotency_key);
       if (existing) {
         return reply.send({
           session_id: existing.id,
-          livekit_room_name: existing.livekitRoomName,
+          room_name: existing.rtcRoomName,
           status: existing.status,
           created_at: existing.createdAt,
         });
@@ -111,13 +134,13 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const roomSuffix = randomBytes(8).toString("base64url");
-    const livekitRoomName = `${body.room_type}-${roomSuffix}`;
+    const rtcRoomName = `${body.room_type}-${roomSuffix}`;
 
     const session = await createSession(app_.db, {
       appId: credential.id,
       externalRoomId: body.external_room_id,
       roomType: body.room_type as RoomType,
-      livekitRoomName,
+      rtcRoomName,
       hostUserId: body.host_user_id,
       ...(body.max_participants !== undefined && { maxParticipants: body.max_participants }),
       ...(body.idempotency_key !== undefined && { idempotencyKey: body.idempotency_key }),
@@ -127,18 +150,18 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       try {
         const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
         await svc.createRoom({
-          name: livekitRoomName,
+          name: rtcRoomName,
           emptyTimeout: 300,
           ...(body.max_participants !== undefined && { maxParticipants: body.max_participants }),
         });
       } catch (err) {
-        request.log.warn({ err }, "failed to create LiveKit room; session recorded but room may not exist yet");
+        request.log.warn({ err }, "failed to pre-create media room; session recorded but room may not exist yet");
       }
     }
 
     return reply.code(201).send({
       session_id: session.id,
-      livekit_room_name: session.livekitRoomName,
+      room_name: session.rtcRoomName,
       status: session.status,
       created_at: session.createdAt,
     });
@@ -149,7 +172,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     schema: {
       tags: ["Tokens"],
       summary: "Issue a participant token",
-      description: "Issues a short-lived LiveKit JWT for a participant to join a session. Call this from your backend for each user who needs to join — never derive tokens on the client. The token expires in 1 hour.",
+      description: "Issues a short-lived JWT for a participant to join a session. Call this from your backend for each user who needs to join — never derive tokens on the client. The token expires in 1 hour.",
       security: [{ AppCredential: [] }],
       params: {
         type: "object",
@@ -163,7 +186,7 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
         required: ["user_id", "role"],
         additionalProperties: false,
         properties: {
-          user_id:      { type: "string", minLength: 1, description: "Your user identifier — becomes the LiveKit participant identity" },
+          user_id:      { type: "string", minLength: 1, description: "Your user identifier — becomes the participant identity in the room" },
           role:         { type: "string", enum: ["host", "co_host", "guest", "viewer", "moderator"], description: "Determines publish/subscribe permissions (see role table in docs)" },
           display_name: { type: "string", description: "Human-readable display name shown in the room" },
         },
@@ -173,8 +196,8 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
           description: "Token issued",
           type: "object",
           properties: {
-            token:       { type: "string", description: "LiveKit JWT — pass directly to the LiveKit SDK connect() call" },
-            livekit_url: { type: "string", description: "WebSocket URL for the LiveKit server — also pass to connect()" },
+            token:      { type: "string", description: "JWT — pass directly to the Kliff RTC SDK connect() call" },
+            server_url: { type: "string", description: "WebSocket URL for the media server — also pass to connect()" },
             expires_at:  { type: "string", format: "date-time", description: "Token expiry (1 hour from issuance)" },
           },
         },
@@ -207,6 +230,15 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid role" } });
     }
 
+    // Per-app rate limit check
+    const rlResult = await checkRateLimit(app_.redis, credential.id, "tokens", DEFAULT_RATE_LIMITS);
+    if (!rlResult.allowed) {
+      return reply.code(429)
+        .header("Retry-After", String(rlResult.retryAfter))
+        .header("X-RateLimit-Reset", String(rlResult.resetAt))
+        .send({ error: { code: "RATE_LIMITED", message: `Token issuance limit exceeded. Retry after ${rlResult.retryAfter}s.` } });
+    }
+
     const session = await findSessionById(app_.db, sessionId);
     if (!session) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
@@ -220,33 +252,41 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session is no longer active" } });
     }
 
-    const grant = buildGrant(session.livekitRoomName, body.role);
+    // Apply app feature limits to token
+    const features = await getAppFeatures(app_.db, session.appId);
+    const ttlSeconds = Math.min(3600, features?.token_ttl_max ?? 3600);
+    const screenShare = features?.screen_share_enabled ?? true;
 
-    const expiresAt = new Date(Date.now() + 3_600_000);
+    const grant = buildGrant(session.rtcRoomName, body.role, screenShare);
+
+    const expiresAt = new Date(Date.now() + ttlSeconds * 1000);
     const token = new AccessToken(config.livekitApiKey, config.livekitApiSecret, {
       identity: body.user_id,
-      ttl: 3600,
+      ttl: ttlSeconds,
       ...(body.display_name !== undefined && { name: body.display_name }),
     });
     token.addGrant(grant);
 
     return reply.send({
       token: await token.toJwt(),
-      livekit_url: config.livekitUrl,
+      server_url: config.livekitUrl,
       expires_at: expiresAt,
     });
   });
 }
 
-function buildGrant(room: string, role: string) {
+const NO_SCREEN_SHARE_SOURCES = [TrackSource.CAMERA, TrackSource.MICROPHONE];
+
+function buildGrant(room: string, role: string, screenShare = true) {
+  const sources = screenShare ? undefined : NO_SCREEN_SHARE_SOURCES;
   switch (role) {
     case "host":
     case "co_host":
-      return { room, roomJoin: true, canPublish: true, canSubscribe: true };
+      return { room, roomJoin: true, canPublish: true, canSubscribe: true, ...(sources ? { canPublishSources: sources } : {}) };
     case "moderator":
-      return { room, roomJoin: true, canPublish: true, canSubscribe: true, roomAdmin: true };
+      return { room, roomJoin: true, canPublish: true, canSubscribe: true, roomAdmin: true, ...(sources ? { canPublishSources: sources } : {}) };
     case "guest":
-      return { room, roomJoin: true, canPublish: true, canSubscribe: true };
+      return { room, roomJoin: true, canPublish: true, canSubscribe: true, ...(sources ? { canPublishSources: sources } : {}) };
     case "viewer":
       return { room, roomJoin: true, canPublish: false, canSubscribe: true };
     default:

@@ -1,23 +1,25 @@
 # Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
-# Hetzner production stack.
+# Production stack.
 # - All data services are on the internal Docker network only (no host-bound ports).
 # - TLS is terminated by Nginx on the host (not in Docker).
-# - LiveKit uses host networking for correct UDP/ICE behaviour.
+# - RTC media server uses host networking for correct UDP/ICE behaviour.
 # - Coturn uses host networking for TURN relay.
 # - Run as a dedicated non-root service account on the host.
 #
-# Deploy steps: see docs/03-hetzner-deployment.md
+# Quick start:
+#   cp .env.example .env.prod && nano .env.prod   # fill in all required values
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d
 
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17-alpine
+    container_name: kliff-postgres
     environment:
       POSTGRES_DB: kliff_rtc
       POSTGRES_USER: kliff_rtc
       POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    # No host port — only reachable from within the Docker network.
     networks:
       - internal
     restart: unless-stopped
@@ -28,7 +30,8 @@ services:
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
+    container_name: kliff-redis
     command:
       - redis-server
       - --appendonly yes
@@ -46,8 +49,67 @@ services:
       timeout: 5s
       retries: 5
 
+  livekit:
+    image: livekit/livekit-server:latest
+    container_name: kliff-rtc-media
+    # Host networking required for correct ICE/UDP behaviour in production.
+    network_mode: host
+    command: ["--config", "/etc/livekit/livekit.yaml"]
+    environment:
+      LIVEKIT_KEYS: "${RTC_API_KEY:?Set RTC_API_KEY}: ${RTC_API_SECRET:?Set RTC_API_SECRET}"
+      LIVEKIT_REDIS_PASSWORD: ${REDIS_PASSWORD}
+    volumes:
+      - ../../infrastructure/livekit/livekit.prod.yaml:/etc/livekit/livekit.yaml:ro
+    restart: unless-stopped
+
+  livekit-egress:
+    image: livekit/egress:latest
+    container_name: kliff-egress
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: ${RTC_API_KEY}
+        api_secret: ${RTC_API_SECRET}
+        ws_url: ${RTC_SERVER_URL:?Set RTC_SERVER_URL}
+        redis:
+          address: redis:6379
+          password: ${REDIS_PASSWORD}
+        log_level: info
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp:unconfined
+    networks:
+      - internal
+    volumes:
+      - egressrecordings:/recordings
+    depends_on:
+      livekit:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  coturn:
+    image: coturn/coturn:latest
+    container_name: kliff-coturn
+    network_mode: host
+    command:
+      - "--listening-port=3478"
+      - "--realm=${TURN_HOST:?Set TURN_HOST}"
+      - "--static-auth-secret=${TURN_SECRET:?Set TURN_SECRET}"
+      - "--no-multicast-peers"
+      - "--log-file=stdout"
+      - "--no-stdout-log"
+    restart: unless-stopped
+
   control-api:
     image: ${REGISTRY:-ghcr.io/kliff-technologies}/rtc-control-api:${IMAGE_TAG:-latest}
+    container_name: kliff-control-api
     environment:
       NODE_ENV: production
       HOST: 0.0.0.0
@@ -55,15 +117,31 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgres://kliff_rtc:${DB_PASSWORD}@postgres:5432/kliff_rtc
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      LIVEKIT_URL: ${LIVEKIT_URL:?Set LIVEKIT_URL}
-      LIVEKIT_API_URL: ${LIVEKIT_API_URL:?Set LIVEKIT_API_URL}
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}
-      LIVEKIT_WEBHOOK_SECRET: ${LIVEKIT_WEBHOOK_SECRET:?Set LIVEKIT_WEBHOOK_SECRET}
+      RTC_SERVER_URL: ${RTC_SERVER_URL:?Set RTC_SERVER_URL}
+      RTC_EXTERNAL_URL: ${RTC_EXTERNAL_URL:-${RTC_SERVER_URL}}
+      RTC_API_URL: ${RTC_API_URL:?Set RTC_API_URL}
+      RTC_API_KEY: ${RTC_API_KEY:?Set RTC_API_KEY}
+      RTC_API_SECRET: ${RTC_API_SECRET:?Set RTC_API_SECRET}
+      RTC_WEBHOOK_SECRET: ${RTC_WEBHOOK_SECRET:?Set RTC_WEBHOOK_SECRET}
       API_TOKEN_SECRET: ${API_TOKEN_SECRET:?Set API_TOKEN_SECRET}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET}
       NODE_AGENT_SECRET: ${NODE_AGENT_SECRET:-}
-    # Exposed only on loopback — Nginx proxies from 443.
+      TURN_SECRET: ${TURN_SECRET:?Set TURN_SECRET}
+      TURN_HOST: ${TURN_HOST:?Set TURN_HOST}
+      TURN_PORT: ${TURN_PORT:-3478}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      # Recording storage — set STORAGE_TYPE=s3 or gcs for production
+      STORAGE_TYPE: ${STORAGE_TYPE:-none}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      GCS_BUCKET: ${GCS_BUCKET:-}
+      GCS_CREDENTIALS: ${GCS_CREDENTIALS:-}
+    # Exposed only on loopback — Nginx/Caddy terminates TLS and proxies here.
     ports:
       - "127.0.0.1:8080:8080"
     networks:
@@ -92,13 +170,15 @@ services:
 
   admin-panel:
     image: ${REGISTRY:-ghcr.io/kliff-technologies}/rtc-admin-panel:${IMAGE_TAG:-latest}
+    container_name: kliff-admin-panel
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_CONTROL_API_URL: ${NEXT_PUBLIC_CONTROL_API_URL:?Set NEXT_PUBLIC_CONTROL_API_URL}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
-      - control-api
+      control-api:
+        condition: service_healthy
     restart: unless-stopped
     logging:
       driver: json-file
@@ -114,3 +194,4 @@ networks:
 volumes:
   pgdata:
   redisdata:
+  egressrecordings:

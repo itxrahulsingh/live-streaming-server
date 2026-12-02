@@ -58,55 +58,69 @@ const SDKS = [
   {
     platform: "Flutter / Dart",
     icon: <Smartphone size={18} />,
-    pkg: "livekit_client",
-    install: "flutter pub add livekit_client",
-    docs: "https://pub.dev/packages/livekit_client",
-    repo: "https://github.com/livekit/client-sdk-flutter",
+    pkg: "kliff_rtc_flutter",
+    install: "# Add to pubspec.yaml dependencies:\nkliff_rtc_flutter: ^1.0.0",
+    snippet: `import 'package:kliff_rtc_flutter/kliff_rtc_flutter.dart';
+
+final room = KliffRoom();
+await room.connect(
+  serverUrl,  // from token response
+  token,      // from token response
+  roomOptions: const RoomOptions(adaptiveStream: true),
+);`,
     color: "#54c5f8",
   },
   {
     platform: "iOS / Swift",
     icon: <Smartphone size={18} />,
-    pkg: "LiveKit",
-    install: "// Swift Package Manager\n.package(url: \"https://github.com/livekit/client-sdk-swift.git\", from: \"2.0.0\")",
-    docs: "https://docs.livekit.io/client-sdk-swift/documentation/livekit/",
-    repo: "https://github.com/livekit/client-sdk-swift",
+    pkg: "KliffRTC",
+    install: "// Swift Package Manager\n.package(url: \"https://your-repo/kliff-rtc-swift.git\", from: \"1.0.0\")",
+    snippet: `import KliffRTC
+
+let room = KliffRoom()
+try await room.connect(serverUrl, token: token)`,
     color: "#f05138",
   },
   {
     platform: "Android / Kotlin",
     icon: <Smartphone size={18} />,
-    pkg: "io.livekit:livekit-android",
-    install: "// build.gradle.kts\nimplementation(\"io.livekit:livekit-android:2.+\")",
-    docs: "https://docs.livekit.io/client-sdk-android/",
-    repo: "https://github.com/livekit/client-sdk-android",
+    pkg: "com.kliff:kliff-rtc-android",
+    install: "// build.gradle.kts\nimplementation(\"com.kliff:kliff-rtc-android:1.+\")",
+    snippet: `val room = KliffRTC.create(applicationContext)
+room.connect(serverUrl, token)`,
     color: "#3ddc84",
   },
   {
     platform: "React / Web",
     icon: <Globe size={18} />,
-    pkg: "@livekit/components-react",
-    install: "npm install @livekit/components-react livekit-client",
-    docs: "https://docs.livekit.io/reference/components/react/",
-    repo: "https://github.com/livekit/components-js",
+    pkg: "@kliff/rtc-react",
+    install: "npm install @kliff/rtc-react @kliff/rtc-client",
+    snippet: `import { KliffRoom, VideoConference } from '@kliff/rtc-react';
+
+<KliffRoom serverUrl={serverUrl} token={token} connect>
+  <VideoConference />
+</KliffRoom>`,
     color: "#3b82f6",
   },
   {
     platform: "JavaScript / Vanilla",
     icon: <Globe size={18} />,
-    pkg: "livekit-client",
-    install: "npm install livekit-client",
-    docs: "https://docs.livekit.io/client-sdk-js/",
-    repo: "https://github.com/livekit/client-sdk-js",
+    pkg: "@kliff/rtc-client",
+    install: "npm install @kliff/rtc-client",
+    snippet: `import { Room } from '@kliff/rtc-client';
+
+const room = new Room();
+await room.connect(serverUrl, token);`,
     color: "#f7df1e",
   },
   {
     platform: "React Native",
     icon: <Layers size={18} />,
-    pkg: "@livekit/react-native",
-    install: "npm install @livekit/react-native livekit-client",
-    docs: "https://docs.livekit.io/client-sdk-react-native/",
-    repo: "https://github.com/livekit/client-sdk-react-native",
+    pkg: "@kliff/rtc-react-native",
+    install: "npm install @kliff/rtc-react-native @kliff/rtc-client",
+    snippet: `import { KliffRoom } from '@kliff/rtc-react-native';
+
+<KliffRoom serverUrl={serverUrl} token={token} connect />`,
     color: "#61dafb",
   },
 ];
@@ -120,7 +134,7 @@ const ROLES_TABLE = [
 ];
 
 export default function DeveloperPage() {
-  const [activeTab, setActiveTab] = useState<"guide" | "sdks" | "postman">("guide");
+  const [activeTab, setActiveTab] = useState<"guide" | "sdks" | "laravel" | "webhooks" | "postman">("guide");
 
   return (
     <div className="page">
@@ -151,9 +165,11 @@ export default function DeveloperPage() {
       {/* Tabs */}
       <div style={{ display: "flex", gap: 4, marginBottom: 28, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
         {([
-          { id: "guide",   label: "Integration guide", icon: <Code2 size={14} /> },
-          { id: "sdks",    label: "SDKs & packages",   icon: <Layers size={14} /> },
-          { id: "postman", label: "Postman / testing",  icon: <Download size={14} /> },
+          { id: "guide",    label: "Integration guide", icon: <Code2 size={14} /> },
+          { id: "sdks",     label: "SDKs & packages",   icon: <Layers size={14} /> },
+          { id: "laravel",  label: "Laravel / PHP",      icon: <Layers size={14} /> },
+          { id: "webhooks", label: "Webhooks",           icon: <Globe size={14} /> },
+          { id: "postman",  label: "Postman / testing",  icon: <Download size={14} /> },
         ] as const).map(tab => (
           <button
             key={tab.id}
@@ -181,12 +197,12 @@ export default function DeveloperPage() {
           <Section title="Overview">
             <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
               Your backend (Laravel, Node, etc.) calls the Kliff RTC API to create sessions and issue tokens.
-              Your mobile/web client <strong style={{ color: "var(--text)" }}>never calls the Kliff API directly</strong> — it only receives the token and LiveKit URL from your backend, then connects using the LiveKit SDK.
+              Your mobile/web client <strong style={{ color: "var(--text)" }}>never calls the Kliff API directly</strong> — it only receives the token and server URL from your backend, then connects using the Kliff RTC SDK.
             </p>
             <CodeBlock lang="text" code={`Client app  →  Your backend  →  POST /api/v1/sessions       (create session)
                            →  POST /api/v1/sessions/:id/token  (issue token per user)
-Client app  ←  Your backend  ←  { token, livekit_url }
-Client app  →  LiveKit SDK connect(livekit_url, token)         (join room)`} />
+Client app  ←  Your backend  ←  { token, server_url }
+Client app  →  KliffRoom.connect(server_url, token)            (join room)`} />
           </Section>
 
           <Section title="Authentication">
@@ -214,7 +230,7 @@ Content-Type: application/json
             <SubSection title="Response (201)">
               <CodeBlock code={`{
   "session_id": "019xxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
-  "livekit_room_name": "group_call-aBcDeFgH",
+  "room_name": "group_call-aBcDeFgH",
   "status": "pending",
   "created_at": "2026-12-02T07:00:00.000Z"
 }`} />
@@ -257,7 +273,7 @@ Content-Type: application/json
             <SubSection title="Response (200)">
               <CodeBlock code={`{
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-  "livekit_url": "wss://your-livekit-host:7880",
+  "server_url": "wss://your-rtc-host:7880",
   "expires_at": "2026-12-02T08:00:00.000Z"
 }`} />
             </SubSection>
@@ -281,33 +297,33 @@ Content-Type: application/json
             </SubSection>
           </Section>
 
-          <Section title="Step 3 — Connect with the LiveKit SDK">
+          <Section title="Step 3 — Connect with the Kliff RTC SDK">
             <SubSection title="Flutter">
-              <CodeBlock lang="dart" code={`import 'package:livekit_client/livekit_client.dart';
+              <CodeBlock lang="dart" code={`import 'package:kliff_rtc_flutter/kliff_rtc_flutter.dart';
 
-final room = Room();
+final room = KliffRoom();
 await room.connect(
-  livekitUrl,   // from token response
-  token,        // from token response
+  serverUrl,  // from token response
+  token,      // from token response
   roomOptions: const RoomOptions(adaptiveStream: true),
 );`} />
             </SubSection>
             <SubSection title="iOS (Swift)">
-              <CodeBlock lang="swift" code={`import LiveKit
+              <CodeBlock lang="swift" code={`import KliffRTC
 
-let room = Room()
-try await room.connect(livekitUrl, token: token)`} />
+let room = KliffRoom()
+try await room.connect(serverUrl, token: token)`} />
             </SubSection>
             <SubSection title="Android (Kotlin)">
-              <CodeBlock lang="kotlin" code={`val room = LiveKit.create(applicationContext)
-room.connect(livekitUrl, token)`} />
+              <CodeBlock lang="kotlin" code={`val room = KliffRTC.create(applicationContext)
+room.connect(serverUrl, token)`} />
             </SubSection>
             <SubSection title="Web (React)">
-              <CodeBlock lang="tsx" code={`import { LiveKitRoom, VideoConference } from '@livekit/components-react';
+              <CodeBlock lang="tsx" code={`import { KliffRoom, VideoConference } from '@kliff/rtc-react';
 
-<LiveKitRoom serverUrl={livekitUrl} token={token} connect>
+<KliffRoom serverUrl={serverUrl} token={token} connect>
   <VideoConference />
-</LiveKitRoom>`} />
+</KliffRoom>`} />
             </SubSection>
           </Section>
 
@@ -341,7 +357,7 @@ room.connect(livekitUrl, token)`} />
       {activeTab === "sdks" && (
         <div>
           <p style={{ margin: "0 0 24px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
-            Kliff RTC uses <strong style={{ color: "var(--text)" }}>LiveKit</strong> as its media engine. Use the official LiveKit SDKs — they are open-source, production-ready, and work directly with the token and URL returned by our API.
+            Use the official <strong style={{ color: "var(--text)" }}>Kliff RTC SDKs</strong> — open-source, production-ready, and work directly with the token and server URL returned by our API.
           </p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 16 }}>
             {SDKS.map(sdk => (
@@ -358,18 +374,421 @@ room.connect(livekitUrl, token)`} />
                     <div className="form-label" style={{ marginBottom: 6 }}>Install</div>
                     <CodeBlock code={sdk.install} />
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <a href={sdk.docs} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
-                      <ExternalLink size={12} /> Docs
-                    </a>
-                    <a href={sdk.repo} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
-                      <ExternalLink size={12} /> GitHub
-                    </a>
-                  </div>
+                  {"snippet" in sdk && sdk.snippet && (
+                    <div style={{ marginBottom: 12 }}>
+                      <div className="form-label" style={{ marginBottom: 6 }}>Usage</div>
+                      <CodeBlock code={sdk.snippet as string} />
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* ── Laravel / PHP tab ── */}
+      {activeTab === "laravel" && (
+        <div>
+          <div className="alert alert-info" style={{ marginBottom: 24 }}>
+            <Code2 size={15} style={{ flexShrink: 0 }} />
+            <span>All Kliff RTC API calls are made <strong style={{ color: "var(--text)" }}>server-side</strong> from Laravel. Never expose your credential or API secret to the Flutter/web client.</span>
+          </div>
+
+          <Section title="1. Laravel .env — add your credentials">
+            <CodeBlock lang="env" code={`# .env
+KLIFF_API_URL=http://your-api-host:8080/api/v1
+KLIFF_APP_ID=your-app-uuid-from-admin-panel
+KLIFF_CREDENTIAL=kliff_your_credential_here`} />
+          </Section>
+
+          <Section title="2. KliffRtcService — reusable service class">
+            <CodeBlock lang="php" code={`<?php
+// app/Services/KliffRtcService.php
+
+namespace App\\Services;
+
+use Illuminate\\Support\\Facades\\Http;
+
+class KliffRtcService
+{
+    private string $baseUrl;
+    private string $appId;
+    private string $credential;
+
+    public function __construct()
+    {
+        $this->baseUrl    = rtrim(config('services.kliff_rtc.url'), '/');
+        $this->appId      = config('services.kliff_rtc.app_id');
+        $this->credential = config('services.kliff_rtc.credential');
+    }
+
+    /**
+     * Create an RTC session. Returns session_id and room_name.
+     */
+    public function createSession(
+        string $externalRoomId,
+        string $roomType,       // one_to_one | group_call | voice_room | pk_battle | broadcast
+        string $hostUserId,
+        int    $maxParticipants = 50,
+        ?string $idempotencyKey = null,
+    ): array {
+        $response = Http::withToken($this->credential)
+            ->post("{$this->baseUrl}/sessions", array_filter([
+                'app_id'           => $this->appId,
+                'external_room_id' => $externalRoomId,
+                'room_type'        => $roomType,
+                'host_user_id'     => $hostUserId,
+                'max_participants' => $maxParticipants,
+                'idempotency_key'  => $idempotencyKey,
+            ]));
+
+        $response->throw();   // throws on 4xx/5xx
+        return $response->json();
+        // {session_id, room_name, status, created_at}
+    }
+
+    /**
+     * Issue a short-lived room token for one participant.
+     * Returns token, server_url, expires_at.
+     */
+    public function issueToken(
+        string $sessionId,
+        string $userId,
+        string $role,          // host | co_host | moderator | guest | viewer
+        string $displayName = '',
+    ): array {
+        $response = Http::withToken($this->credential)
+            ->post("{$this->baseUrl}/sessions/{$sessionId}/token", array_filter([
+                'user_id'      => $userId,
+                'role'         => $role,
+                'display_name' => $displayName ?: null,
+            ]));
+
+        $response->throw();
+        return $response->json();
+        // {token, server_url, expires_at}
+    }
+}`} />
+          </Section>
+
+          <Section title="3. Register in config/services.php">
+            <CodeBlock lang="php" code={`// config/services.php
+'kliff_rtc' => [
+    'url'        => env('KLIFF_API_URL'),
+    'app_id'     => env('KLIFF_APP_ID'),
+    'credential' => env('KLIFF_CREDENTIAL'),
+],`} />
+          </Section>
+
+          <Section title="4. Controller — full call flow">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              The Flutter app calls your Laravel API once to start the call; Laravel creates the session and returns a token for the host. The same <code style={{ fontFamily: "var(--font-mono)" }}>joinCall</code> endpoint is then called by each additional participant.
+            </p>
+            <CodeBlock lang="php" code={`<?php
+// app/Http/Controllers/CallController.php
+
+namespace App\\Http\\Controllers;
+
+use App\\Services\\KliffRtcService;
+use Illuminate\\Http\\Request;
+
+class CallController extends Controller
+{
+    public function __construct(private KliffRtcService $kliff) {}
+
+    /**
+     * POST /api/calls/start
+     * Called by the host. Creates session + issues host token.
+     */
+    public function start(Request $request): \\Illuminate\\Http\\JsonResponse
+    {
+        $request->validate([
+            'room_id'    => 'required|string|max:200',
+            'room_type'  => 'required|in:one_to_one,group_call,voice_room,pk_battle,broadcast',
+        ]);
+
+        $user    = $request->user();
+        $session = $this->kliff->createSession(
+            externalRoomId: $request->room_id,
+            roomType:       $request->room_type,
+            hostUserId:     (string) $user->id,
+            idempotencyKey: "start-{$request->room_id}-{$user->id}",
+        );
+
+        $tokenData = $this->kliff->issueToken(
+            sessionId:   $session['session_id'],
+            userId:      (string) $user->id,
+            role:        'host',
+            displayName: $user->name,
+        );
+
+        // Persist session_id so other participants can join later
+        // e.g.: Room::updateOrCreate(['external_id' => $request->room_id], ['kliff_session_id' => $session['session_id']]);
+
+        return response()->json([
+            'session_id' => $session['session_id'],
+            'token'      => $tokenData['token'],
+            'server_url' => $tokenData['server_url'],
+            'expires_at' => $tokenData['expires_at'],
+        ]);
+    }
+
+    /**
+     * POST /api/calls/{sessionId}/join
+     * Called by every participant after the host has started the session.
+     */
+    public function join(Request $request, string $sessionId): \\Illuminate\\Http\\JsonResponse
+    {
+        $request->validate(['role' => 'sometimes|in:guest,viewer,moderator']);
+
+        $user      = $request->user();
+        $tokenData = $this->kliff->issueToken(
+            sessionId:   $sessionId,
+            userId:      (string) $user->id,
+            role:        $request->input('role', 'guest'),
+            displayName: $user->name,
+        );
+
+        return response()->json([
+            'token'      => $tokenData['token'],
+            'server_url' => $tokenData['server_url'],
+            'expires_at' => $tokenData['expires_at'],
+        ]);
+    }
+}`} />
+          </Section>
+
+          <Section title="5. Routes">
+            <CodeBlock lang="php" code={`// routes/api.php
+use App\\Http\\Controllers\\CallController;
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/calls/start',               [CallController::class, 'start']);
+    Route::post('/calls/{sessionId}/join',    [CallController::class, 'join']);
+});`} />
+          </Section>
+
+          <Section title="6. Webhook handler">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Configure your webhook URL in Admin → Apps → your app → Edit. Kliff RTC sends a <code style={{ fontFamily: "var(--font-mono)" }}>POST</code> with an HMAC-SHA256 signature in the <code style={{ fontFamily: "var(--font-mono)" }}>X-Kliff-Signature</code> header. Add your webhook secret to <code style={{ fontFamily: "var(--font-mono)" }}>.env</code>:
+            </p>
+            <CodeBlock lang="env" code={`KLIFF_WEBHOOK_SECRET=your_webhook_secret_from_admin_panel`} />
+            <div style={{ marginTop: 16 }}>
+              <CodeBlock lang="php" code={`<?php
+// app/Http/Controllers/KliffWebhookController.php
+
+namespace App\\Http\\Controllers;
+
+use Illuminate\\Http\\Request;
+
+class KliffWebhookController extends Controller
+{
+    public function handle(Request $request): \\Illuminate\\Http\\Response
+    {
+        // Verify HMAC-SHA256 signature
+        $secret    = config('services.kliff_rtc.webhook_secret');
+        $signature = $request->header('X-Kliff-Signature', '');
+        $expected  = 'sha256=' . hash_hmac('sha256', $request->getContent(), $secret);
+
+        if (! hash_equals($expected, $signature)) {
+            return response('Forbidden', 403);
+        }
+
+        $event = $request->json()->all();
+
+        match ($event['event'] ?? '') {
+            'room.started'     => $this->onRoomStarted($event),
+            'room.ended'       => $this->onRoomEnded($event),
+            'participant.join' => $this->onParticipantJoin($event),
+            'participant.left' => $this->onParticipantLeft($event),
+            default            => null,
+        };
+
+        return response('OK', 200);
+    }
+
+    private function onRoomStarted(array $event): void
+    {
+        // $event['session_id'], $event['room_name'], $event['started_at']
+    }
+
+    private function onRoomEnded(array $event): void
+    {
+        // $event['session_id'], $event['duration_secs'], $event['ended_at']
+    }
+
+    private function onParticipantJoin(array $event): void
+    {
+        // $event['session_id'], $event['user_id'], $event['role'], $event['joined_at']
+    }
+
+    private function onParticipantLeft(array $event): void
+    {
+        // $event['session_id'], $event['user_id'], $event['duration_secs']
+    }
+}`} />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <CodeBlock lang="php" code={`// routes/api.php — exempt webhook from CSRF/auth
+Route::post('/webhooks/kliff', [KliffWebhookController::class, 'handle'])
+    ->withoutMiddleware(['auth:sanctum', \\Illuminate\\Foundation\\Http\\Middleware\\VerifyCsrfToken::class]);`} />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <CodeBlock lang="env" code={`KLIFF_WEBHOOK_SECRET=your_webhook_secret_from_admin_panel`} />
+            </div>
+          </Section>
+
+          <Section title="7. Flutter side — call your Laravel API">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              The Flutter client only talks to <em>your</em> Laravel backend — never to Kliff RTC directly.
+            </p>
+            <CodeBlock lang="dart" code={`// Flutter: start a call (host)
+final res = await http.post(
+  Uri.parse('https://your-laravel-api.com/api/calls/start'),
+  headers: {'Authorization': 'Bearer \$userToken', 'Content-Type': 'application/json'},
+  body: jsonEncode({'room_id': 'room-123', 'room_type': 'group_call'}),
+);
+final data = jsonDecode(res.body) as Map<String, dynamic>;
+
+// Connect directly to the Kliff RTC media server
+final engine = KliffRtcEngine();
+await engine.joinRoom(KliffRoomConfig(
+  serverUrl: data['server_url'] as String,
+  token:     data['token']      as String,
+  roomId:    'room-123',
+  identity:  currentUserId,
+  role:      KliffClientRole.broadcaster,
+));`} />
+          </Section>
+        </div>
+      )}
+
+      {/* ── Webhooks tab ── */}
+      {activeTab === "webhooks" && (
+        <div>
+          <div className="alert alert-info" style={{ marginBottom: 24 }}>
+            <Globe size={15} style={{ flexShrink: 0 }} />
+            <span>Kliff RTC receives media server webhook events, stores them durably, and reconciles any that failed inline — every 2 minutes automatically.</span>
+          </div>
+
+          <Section title="How the webhook pipeline works">
+            <CodeBlock lang="text" code={`Kliff RTC media server
+  │  POST /webhooks/rtc   (JWT-signed)
+  ▼
+Kliff RTC Control API
+  ├─ Verify signature (RTC_API_KEY + RTC_API_SECRET)
+  ├─ Store event in webhook_events table (deduplicated by event_id)
+  ├─ Process inline → update sessions / participants / egress_jobs
+  │   └─ if inline processing fails → stored for reconciliation
+  │
+  └─ Background reconciler (every 2 min)
+       ├─ Retries up to 5 times with last_error tracking
+       └─ Dead-letters events that exceed max retries`} />
+          </Section>
+
+          <Section title="Step 1 — Set RTC credentials in .env">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Kliff RTC verifies every incoming webhook using your RTC API key/secret. No separate webhook secret is needed — the same key pair used by the media server is used to verify signatures.
+            </p>
+            <CodeBlock lang="env" code={`# .env
+RTC_API_KEY=devkey
+RTC_API_SECRET=devsecretchanegme32charsmin00000
+# The media server signs webhooks with this key — the control API verifies them automatically`} />
+          </Section>
+
+          <Section title="Step 2 — Configure the media server to send webhooks">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Add a <code style={{ fontFamily: "var(--font-mono)" }}>webhook</code> block to your media server config file (<code style={{ fontFamily: "var(--font-mono)" }}>rtc-server.dev.yaml</code>):
+            </p>
+            <CodeBlock lang="yaml" code={`# infrastructure/livekit/rtc-server.dev.yaml
+webhook:
+  urls:
+    - http://control-api:8080/webhooks/rtc   # container-to-container inside docker network
+  api_key: devkey   # must match RTC_API_KEY`} />
+            <p style={{ margin: "12px 0 0", fontSize: 13, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              For production, replace <code style={{ fontFamily: "var(--font-mono)" }}>http://control-api:8080</code> with your public Control API URL.
+            </p>
+          </Section>
+
+          <Section title="Webhook event types">
+            <div className="panel">
+              <table>
+                <thead><tr><th>Event</th><th>Trigger</th><th>Action taken</th></tr></thead>
+                <tbody>
+                  {[
+                    ["room_started",        "Media room becomes active",            "session.status → active, started_at set"],
+                    ["room_finished",       "All participants left, room closed",   "session.status → ended, ended_at set, in-flight egress aborted"],
+                    ["participant_joined",  "User joined the room",                 "participant_sessions row created, audit event logged"],
+                    ["participant_left",    "User left the room",                   "participant_sessions duration_secs updated, audit event logged"],
+                    ["track_published",     "Participant started publishing",       "session.updated_at touched"],
+                    ["track_unpublished",   "Participant stopped publishing",       "session.updated_at touched"],
+                    ["egress_started",      "Recording / stream job started",      "egress_jobs status → active"],
+                    ["egress_updated",      "Egress job status changed",           "egress_jobs status synced"],
+                    ["egress_ended",        "Recording / stream job finished",     "egress_jobs status → complete, output_url stored"],
+                  ].map(([event, trigger, action]) => (
+                    <tr key={event}>
+                      <td className="mono" style={{ color: "var(--accent)" }}>{event}</td>
+                      <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{trigger}</td>
+                      <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{action}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <Section title="Monitoring webhook queue health">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              The Admin panel → Webhooks page shows all events, their processing status, retry counts, and errors. Use these API endpoints to monitor or trigger reconciliation:
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div>
+                <div className="form-label" style={{ marginBottom: 6 }}>Queue status (last 24 h)</div>
+                <CodeBlock code={`GET /api/v1/admin/webhooks/queue-status
+# returns:
+{
+  "processed": 1420,
+  "pending": 2,
+  "dead_lettered": 0,
+  "stalled": 0,
+  "total": 1422
+}`} />
+              </div>
+              <div>
+                <div className="form-label" style={{ marginBottom: 6 }}>Manual reconcile trigger</div>
+                <CodeBlock code={`POST /api/v1/admin/webhooks/reconcile
+# returns:
+{
+  "processed": 2,
+  "failed": 0,
+  "deadLettered": 0,
+  "total": 2
+}`} />
+              </div>
+            </div>
+          </Section>
+
+          <Section title="Dead-lettered events">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Events that fail more than <strong style={{ color: "var(--text)" }}>5 times</strong> are marked <code style={{ fontFamily: "var(--font-mono)" }}>failed_at</code> and skipped by the reconciler. You can inspect and re-queue them from the Webhooks page, or via the API:
+            </p>
+            <CodeBlock code={`# List dead-lettered events
+GET /api/v1/admin/webhooks?failed=true
+
+# Re-queue a single event (resets retry_count to 0)
+POST /api/v1/admin/webhooks/:id/requeue`} />
+          </Section>
+
+          <Section title="Webhook signature verification">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Webhook payloads are signed using JWT with your RTC API key pair. The Control API verifies the signature automatically on every incoming event — no manual HMAC check is needed on your end.
+            </p>
+            <CodeBlock lang="env" code={`# Kliff RTC verifies signatures automatically using:
+RTC_API_KEY=your-api-key
+RTC_API_SECRET=your-api-secret
+# No separate webhook secret required — the same key pair handles everything`} />
+          </Section>
         </div>
       )}
 

@@ -28,7 +28,7 @@ type ParticipantPage = {
   publishers: number; viewers: number;
   session_status: string;
 };
-type SessionOption = { id: string; livekit_room_name: string; app_name: string; room_type: string; status: string };
+type SessionOption = { id: string; rtc_room_name: string; app_name: string; room_type: string; status: string };
 
 const ROOM_TYPE_LABEL: Record<string, string> = {
   one_to_one: "1-to-1", group_call: "Group", voice_room: "Voice",
@@ -243,7 +243,7 @@ function ParticipantsContent() {
               <select value={sessionId} onChange={e => setSessionId(e.target.value)} className="form-input">
                 {sessions.map(s => (
                   <option key={s.id} value={s.id}>
-                    {s.app_name} — {ROOM_TYPE_LABEL[s.room_type] ?? s.room_type} — {s.livekit_room_name}
+                    {s.app_name} — {ROOM_TYPE_LABEL[s.room_type] ?? s.room_type} — {s.rtc_room_name}
                   </option>
                 ))}
               </select>
@@ -302,7 +302,7 @@ function ParticipantsContent() {
         <div className="panel-header">
           <h2>
             {currentSession ? (
-              <><span className="badge badge-blue" style={{ marginRight: 8 }}>{currentSession.livekit_room_name}</span>Participants</>
+              <><span className="badge badge-blue" style={{ marginRight: 8 }}>{currentSession.rtc_room_name}</span>Participants</>
             ) : "Participants"}
           </h2>
           <div style={{ display: "flex", gap: 8, alignItems: "center" }}>

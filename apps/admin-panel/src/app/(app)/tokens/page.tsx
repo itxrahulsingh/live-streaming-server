@@ -50,7 +50,7 @@ function JsonBlock({ value }: { value: unknown }) {
   );
 }
 
-function LiveKitGrants({ video }: { video: Record<string, unknown> }) {
+function MediaGrants({ video }: { video: Record<string, unknown> }) {
   const rows: { label: string; value: unknown }[] = [
     { label: "Room",           value: video["room"] },
     { label: "Room join",      value: String(video["roomJoin"] ?? false) },
@@ -108,7 +108,7 @@ export default function TokensPage() {
       <div className="page-header">
         <div>
           <h1>Token decoder</h1>
-          <div className="subtitle">Paste a JWT to inspect its claims and LiveKit grants</div>
+          <div className="subtitle">Paste a JWT to inspect its claims and media grants</div>
         </div>
       </div>
 
@@ -183,10 +183,10 @@ export default function TokensPage() {
 
           {video && (
             <div className="panel">
-              <div className="panel-header"><h2>LiveKit video grants</h2></div>
+              <div className="panel-header"><h2>Media grants</h2></div>
               <div className="panel-body">
                 <DetailSection title="Grants">
-                  <LiveKitGrants video={video} />
+                  <MediaGrants video={video} />
                 </DetailSection>
               </div>
             </div>

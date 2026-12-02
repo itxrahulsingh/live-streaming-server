@@ -1,5 +1,24 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
+export type StorageType = "s3" | "gcs" | "none";
+
+export type StorageConfig =
+  | { type: "none" }
+  | {
+      type: "s3";
+      bucket: string;
+      region: string;
+      accessKey: string;
+      secret: string;
+      endpoint?: string;       // custom S3-compatible server URL
+      forcePathStyle?: boolean; // required for most custom S3 servers
+    }
+  | {
+      type: "gcs";
+      bucket: string;
+      credentials: string; // JSON key file content (service account)
+    };
+
 export type AppConfig = {
   host: string;
   port: number;
@@ -15,6 +34,7 @@ export type AppConfig = {
   apiTokenSecret: string;
   adminJwtSecret: string;
   nodeAgentSecret: string | undefined;
+  storage: StorageConfig;
 };
 
 const allowedEnvironments = new Set(["development", "test", "production"]);
@@ -69,13 +89,49 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     logLevel: logLevel as AppConfig["logLevel"],
     databaseUrl,
     redisUrl: env.REDIS_URL,
-    livekitUrl: requireInProduction(env, "LIVEKIT_URL", nodeEnv) || "wss://livekit.example.com",
-    livekitApiUrl: requireInProduction(env, "LIVEKIT_API_URL", nodeEnv) || "https://livekit.example.com",
-    livekitApiKey: requireInProduction(env, "LIVEKIT_API_KEY", nodeEnv),
-    livekitApiSecret: requireInProduction(env, "LIVEKIT_API_SECRET", nodeEnv),
-    livekitWebhookSecret: requireInProduction(env, "LIVEKIT_WEBHOOK_SECRET", nodeEnv),
+    // Support both RTC_* (new canonical) and LIVEKIT_* (legacy) env var names.
+    livekitUrl: requireInProduction(env, "RTC_SERVER_URL", nodeEnv) || env["LIVEKIT_URL"] || "wss://rtc.example.com",
+    livekitApiUrl: requireInProduction(env, "RTC_API_URL", nodeEnv) || env["LIVEKIT_API_URL"] || "https://rtc.example.com",
+    livekitApiKey: env["RTC_API_KEY"] || requireInProduction(env, "LIVEKIT_API_KEY", nodeEnv),
+    livekitApiSecret: env["RTC_API_SECRET"] || requireInProduction(env, "LIVEKIT_API_SECRET", nodeEnv),
+    livekitWebhookSecret: env["RTC_WEBHOOK_SECRET"] || requireInProduction(env, "LIVEKIT_WEBHOOK_SECRET", nodeEnv),
     apiTokenSecret,
     adminJwtSecret,
     nodeAgentSecret: env.NODE_AGENT_SECRET || undefined,
+    storage: loadStorageConfig(env),
   };
+}
+
+function loadStorageConfig(env: NodeJS.ProcessEnv): StorageConfig {
+  const type = (env["STORAGE_TYPE"] ?? "none") as StorageType;
+
+  if (type === "s3") {
+    const bucket = env["S3_BUCKET"] ?? "";
+    const region = env["S3_REGION"] ?? "us-east-1";
+    const accessKey = env["S3_ACCESS_KEY"] ?? "";
+    const secret = env["S3_SECRET_KEY"] ?? "";
+    if (!bucket || !accessKey || !secret) {
+      throw new Error("S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY are required when STORAGE_TYPE=s3");
+    }
+    return {
+      type: "s3",
+      bucket,
+      region,
+      accessKey,
+      secret,
+      ...(env["S3_ENDPOINT"] ? { endpoint: env["S3_ENDPOINT"] } : {}),
+      ...(env["S3_FORCE_PATH_STYLE"] === "true" ? { forcePathStyle: true as const } : {}),
+    };
+  }
+
+  if (type === "gcs") {
+    const bucket = env["GCS_BUCKET"] ?? "";
+    const credentials = env["GCS_CREDENTIALS"] ?? "";
+    if (!bucket || !credentials) {
+      throw new Error("GCS_BUCKET and GCS_CREDENTIALS are required when STORAGE_TYPE=gcs");
+    }
+    return { type: "gcs", bucket, credentials };
+  }
+
+  return { type: "none" };
 }

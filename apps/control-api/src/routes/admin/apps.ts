@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { hashCredential } from "../../db/repositories/applications.js";
+import { getAppFeatures, setAppFeatures, DEFAULT_FEATURES, type AppFeatures } from "../../db/repositories/features.js";
 
 async function requireAdmin(request: FastifyRequest): Promise<void> {
   request.adminUser = await request.server.verifyAdmin(request);
@@ -117,7 +118,8 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
     }
 
-    return { ...app_.rows[0], stats: sessions.rows[0] };
+    const features = await getAppFeatures(app.db, id) ?? DEFAULT_FEATURES;
+    return { ...app_.rows[0], stats: sessions.rows[0], features };
   });
 
   // Paginated sessions for one app with filters
@@ -161,7 +163,7 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
 
     const [rows, count] = await Promise.all([
       app.db.query(
-        `SELECT s.id, s.external_room_id, s.room_type, s.livekit_room_name,
+        `SELECT s.id, s.external_room_id, s.room_type, s.rtc_room_name,
                 s.status, s.host_user_id, s.max_participants,
                 s.started_at, s.ended_at, s.created_at, s.updated_at
          FROM sessions s
@@ -253,6 +255,52 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
       buckets:   buckets.rows,
       top_rooms: topRooms.rows,
     };
+  });
+
+  // GET features for an app
+  app.get("/apps/:id/features", {
+    preHandler: requireAdmin,
+    schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const features = await getAppFeatures(app.db, id);
+    if (!features) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
+    return features;
+  });
+
+  // PATCH features — partial update, unmentioned flags keep their current value
+  app.patch("/apps/:id/features", {
+    preHandler: requireAdmin,
+    schema: {
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+      body: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          egress_enabled:       { type: "boolean" },
+          allowed_room_types:   { type: "array", items: { type: "string", enum: ["one_to_one","group_call","voice_room","pk_battle","broadcast"] }, minItems: 1 },
+          max_participants:     { type: ["integer","null"], minimum: 2 },
+          token_ttl_max:        { type: "integer", minimum: 60, maximum: 86400 },
+          webhooks_enabled:     { type: "boolean" },
+          screen_share_enabled: { type: "boolean" },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = request.body as Partial<AppFeatures>;
+
+    const updated = await setAppFeatures(app.db, id, body);
+    if (!updated) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
+
+    const admin = request.adminUser!;
+    await app.db.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, resource_type, resource_id)
+       VALUES ('admin', $1, 'app.features.update', 'application', $2)`,
+      [admin.sub, id],
+    );
+
+    return updated;
   });
 
   app.post("/apps/:id/revoke", {

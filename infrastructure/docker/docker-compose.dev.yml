@@ -36,12 +36,11 @@ services:
 
   livekit:
     image: livekit/livekit-server:latest
-    container_name: kliff-livekit
+    container_name: kliff-rtc-media
     command: ["--config", "/etc/livekit/livekit.yaml"]
     environment:
-      # LiveKit reads LIVEKIT_KEYS as "key: secret" and merges with the config keys block.
-      LIVEKIT_KEYS: "${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET}"
-      # Redis password injected separately — LiveKit merges this into the redis block.
+      # The media server reads LIVEKIT_KEYS as "key: secret".
+      LIVEKIT_KEYS: "${RTC_API_KEY:?Set RTC_API_KEY}: ${RTC_API_SECRET:?Set RTC_API_SECRET}"
       LIVEKIT_REDIS_PASSWORD: ${REDIS_PASSWORD}
     ports:
       # HTTP/WebSocket signalling
@@ -74,7 +73,7 @@ services:
     image: ossrs/srs:v8.0.74
     container_name: kliff-srs
     ports:
-      - "127.0.0.1:1935:1935"   # RTMP ingest (LiveKit egress writes here)
+      - "127.0.0.1:1935:1935"   # RTMP ingest (egress writes here)
       - "127.0.0.1:8935:8080"   # HLS/HTTP playback
       - "127.0.0.1:8085:8085"   # SRS HTTP API
     volumes:
@@ -83,12 +82,12 @@ services:
 
   livekit-egress:
     image: livekit/egress:latest
-    container_name: kliff-livekit-egress
+    container_name: kliff-egress
     environment:
       EGRESS_CONFIG_BODY: |
-        api_key: ${LIVEKIT_API_KEY}
-        api_secret: ${LIVEKIT_API_SECRET}
-        ws_url: ws://livekit:7880
+        api_key: ${RTC_API_KEY}
+        api_secret: ${RTC_API_SECRET}
+        ws_url: ws://kliff-rtc-media:7880
         redis:
           address: redis:6379
           password: ${REDIS_PASSWORD}
@@ -97,9 +96,13 @@ services:
       - SYS_ADMIN
     security_opt:
       - seccomp:unconfined
+    # Local recording output — used when STORAGE_TYPE=none (dev default).
+    # With S3/GCS configured, egress uploads directly and this volume is unused.
+    volumes:
+      - egressrecordings:/recordings
     depends_on:
       livekit:
-        condition: service_started
+        condition: service_started  # service key name stays 'livekit' (docker compose service name)
       redis:
         condition: service_healthy
     restart: unless-stopped
@@ -116,15 +119,41 @@ services:
       LOG_LEVEL: info
       DATABASE_URL: postgres://kliff_rtc:${DB_PASSWORD}@postgres:5432/kliff_rtc
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
-      LIVEKIT_URL: ${LIVEKIT_EXTERNAL_URL:-ws://localhost:7880}
-      LIVEKIT_EXTERNAL_URL: ${LIVEKIT_EXTERNAL_URL:-ws://localhost:7880}
-      LIVEKIT_API_URL: http://livekit:7880
-      LIVEKIT_API_KEY: ${LIVEKIT_API_KEY}
-      LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET}
-      LIVEKIT_WEBHOOK_SECRET: ${LIVEKIT_WEBHOOK_SECRET:-}
+      RTC_SERVER_URL: ${RTC_EXTERNAL_URL:-ws://localhost:7880}
+      RTC_EXTERNAL_URL: ${RTC_EXTERNAL_URL:-ws://localhost:7880}
+      RTC_API_URL: http://kliff-rtc-media:7880
+      RTC_API_KEY: ${RTC_API_KEY}
+      RTC_API_SECRET: ${RTC_API_SECRET}
+      RTC_WEBHOOK_SECRET: ${RTC_WEBHOOK_SECRET:-}
       API_TOKEN_SECRET: ${API_TOKEN_SECRET:?Set API_TOKEN_SECRET}
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?Set ADMIN_JWT_SECRET}
       NODE_AGENT_SECRET: ${NODE_AGENT_SECRET:-}
+      # ── Recording storage ─────────────────────────────────────────────────────
+      # Set STORAGE_TYPE to "s3" or "gcs". Leave blank (or "none") to disable recording.
+      # S3 / S3-compatible (Cloudflare R2, Backblaze B2, your own server, etc.)
+      #   STORAGE_TYPE=s3
+      #   S3_BUCKET=your-bucket
+      #   S3_REGION=auto          # use "auto" for Cloudflare R2
+      #   S3_ACCESS_KEY=...
+      #   S3_SECRET_KEY=...
+      #   S3_ENDPOINT=https://...  # only for custom/non-AWS S3
+      #   S3_FORCE_PATH_STYLE=true # required for most custom S3 servers
+      # Google Cloud Storage:
+      #   STORAGE_TYPE=gcs
+      #   GCS_BUCKET=your-bucket
+      #   GCS_CREDENTIALS={"type":"service_account",...}  # paste service account JSON (single line)
+      STORAGE_TYPE: ${STORAGE_TYPE:-none}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      GCS_BUCKET: ${GCS_BUCKET:-}
+      GCS_CREDENTIALS: ${GCS_CREDENTIALS:-}
+      # Production: set CORS_ORIGINS to your domain(s) and TRUST_PROXY=true behind a reverse proxy
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
@@ -160,6 +189,7 @@ services:
 volumes:
   pgdata:
   redisdata:
+  egressrecordings:
 
 networks:
   default:

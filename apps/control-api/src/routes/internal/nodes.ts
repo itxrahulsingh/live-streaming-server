@@ -15,7 +15,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         additionalProperties: false,
         properties: {
           node_id: { type: "string", minLength: 1, maxLength: 128 },
-          node_type: { type: "string", enum: ["livekit", "srs", "turn"] },
+          node_type: { type: "string", enum: ["media", "relay", "turn"] },
           region: { type: "string", minLength: 1, maxLength: 64 },
           host: { type: "string" },
           metrics: { type: "object" },
@@ -49,14 +49,17 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     };
 
     await app.db.query(
-      `INSERT INTO media_nodes (node_id, node_type, region, host, last_heartbeat_at, metrics)
-       VALUES ($1, $2, $3, $4, NOW(), $5)
+      `INSERT INTO media_nodes (node_id, node_type, region, host, last_heartbeat_at, metrics, status, consecutive_failures, updated_at)
+       VALUES ($1, $2, $3, $4, NOW(), $5, 'healthy', 0, NOW())
        ON CONFLICT (node_id) DO UPDATE SET
-         node_type = EXCLUDED.node_type,
-         region = EXCLUDED.region,
-         host = EXCLUDED.host,
-         last_heartbeat_at = NOW(),
-         metrics = EXCLUDED.metrics`,
+         node_type             = EXCLUDED.node_type,
+         region                = EXCLUDED.region,
+         host                  = EXCLUDED.host,
+         last_heartbeat_at     = NOW(),
+         metrics               = EXCLUDED.metrics,
+         status                = CASE WHEN media_nodes.status = 'unreachable' THEN 'healthy' ELSE media_nodes.status END,
+         consecutive_failures  = 0,
+         updated_at            = NOW()`,
       [body.node_id, body.node_type, body.region, body.host ?? null, JSON.stringify(body.metrics ?? {})],
     );
 

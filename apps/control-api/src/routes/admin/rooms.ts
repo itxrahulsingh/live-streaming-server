@@ -44,7 +44,7 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const [rows, count] = await Promise.all([
       app.db.query(
         `SELECT s.id, s.app_id, a.name AS app_name, s.external_room_id, s.room_type,
-                s.livekit_room_name, s.status, s.host_user_id, s.max_participants,
+                s.rtc_room_name, s.status, s.host_user_id, s.max_participants,
                 s.idempotency_key, s.started_at, s.ended_at, s.created_at, s.updated_at
          FROM sessions s
          JOIN applications a ON a.id = s.app_id
@@ -105,7 +105,7 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const result = await app.db.query(
       `UPDATE sessions SET status = 'ended', ended_at = NOW(), updated_at = NOW()
        WHERE id = $1 AND status NOT IN ('ended','error')
-       RETURNING livekit_room_name`,
+       RETURNING rtc_room_name`,
       [sessionId],
     );
 
@@ -118,14 +118,14 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
       return reply.send({ ok: true });
     }
 
-    const row = result.rows[0] as { livekit_room_name: string };
+    const row = result.rows[0] as { rtc_room_name: string };
 
     if (config.livekitApiKey && config.livekitApiSecret) {
       try {
         const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
-        await svc.deleteRoom(row.livekit_room_name);
+        await svc.deleteRoom(row.rtc_room_name);
       } catch (err) {
-        request.log.warn({ err, sessionId }, "failed to delete LiveKit room; session marked ended");
+        request.log.warn({ err, sessionId }, "failed to delete media room; session marked ended");
       }
     }
 
@@ -166,26 +166,26 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     };
 
     const result = await app.db.query(
-      "SELECT livekit_room_name, status FROM sessions WHERE id = $1",
+      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
       [sessionId],
     );
     if (result.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
 
-    const row = result.rows[0] as { livekit_room_name: string; status: string };
+    const row = result.rows[0] as { rtc_room_name: string; status: string };
 
     if (row.status === "ended" || row.status === "error") {
       return reply.send({ participants: [], total: 0, session_status: row.status });
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.send({ participants: [], total: 0, error: "LiveKit not configured" });
+      return reply.send({ participants: [], total: 0, error: "Media server not configured" });
     }
 
     try {
       const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
-      const all = await svc.listParticipants(row.livekit_room_name);
+      const all = await svc.listParticipants(row.rtc_room_name);
 
       const mapped = all.map(p => ({
         identity:     p.identity,
@@ -242,8 +242,8 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
         session_status: row.status,
       });
     } catch (err) {
-      request.log.warn({ err, sessionId }, "failed to list LiveKit participants");
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: "Failed to fetch participants" } });
+      request.log.warn({ err, sessionId }, "failed to list participants");
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to fetch participants" } });
     }
   });
 
@@ -272,26 +272,26 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const muted = body.muted ?? true;
 
     const result = await app.db.query(
-      "SELECT livekit_room_name, status FROM sessions WHERE id = $1",
+      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
       [sessionId],
     );
     if (result.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
 
-    const row = result.rows[0] as { livekit_room_name: string; status: string };
+    const row = result.rows[0] as { rtc_room_name: string; status: string };
 
     if (row.status === "ended" || row.status === "error") {
       return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
     }
 
     try {
       const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
-      const participant = await svc.getParticipant(row.livekit_room_name, identity);
+      const participant = await svc.getParticipant(row.rtc_room_name, identity);
       const targetTracks = body.tracks ?? ["microphone", "camera"];
 
       const muteOps = participant.tracks
@@ -299,12 +299,12 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
           const src = TrackSource[t.source]?.toLowerCase() ?? "";
           return targetTracks.some(tt => src.includes(tt.replace("_", "")));
         })
-        .map(t => svc.mutePublishedTrack(row.livekit_room_name, identity, t.sid, muted));
+        .map(t => svc.mutePublishedTrack(row.rtc_room_name, identity, t.sid, muted));
 
       await Promise.all(muteOps);
     } catch (err) {
       request.log.warn({ err, sessionId, identity }, "failed to mute participant");
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: "Failed to mute participant" } });
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to mute participant" } });
     }
 
     const admin = request.adminUser!;
@@ -333,29 +333,29 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const { sessionId, identity } = request.params as { sessionId: string; identity: string };
 
     const result = await app.db.query(
-      "SELECT livekit_room_name, status FROM sessions WHERE id = $1",
+      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
       [sessionId],
     );
     if (result.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
 
-    const row = result.rows[0] as { livekit_room_name: string; status: string };
+    const row = result.rows[0] as { rtc_room_name: string; status: string };
 
     if (row.status === "ended" || row.status === "error") {
       return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
     }
 
     try {
       const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
-      await svc.removeParticipant(row.livekit_room_name, identity);
+      await svc.removeParticipant(row.rtc_room_name, identity);
     } catch (err) {
       request.log.warn({ err, sessionId, identity }, "failed to kick participant");
-      return reply.code(502).send({ error: { code: "LIVEKIT_ERROR", message: "Failed to remove participant" } });
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to remove participant" } });
     }
 
     const admin = request.adminUser!;

@@ -21,7 +21,7 @@ type Stats = {
 };
 type Room = {
   id: string; app_name: string; room_type: string;
-  livekit_room_name: string; status: string; created_at: string;
+  rtc_room_name: string; status: string; created_at: string;
 };
 type PagedResponse<T> = { items: T[]; total: number };
 type TrendBucket = { bucket: string; total: number; ended: number; active: number };
@@ -236,7 +236,7 @@ export default function DashboardPage() {
                   <tr key={r.id}>
                     <td style={{ fontWeight: 500 }}>{r.app_name}</td>
                     <td><span className="badge badge-blue">{ROOM_TYPE_LABEL[r.room_type] ?? r.room_type}</span></td>
-                    <td className="mono">{r.livekit_room_name}</td>
+                    <td className="mono">{r.rtc_room_name}</td>
                     <td>{statusBadge(r.status)}</td>
                     <td style={{ color: "var(--text-muted)" }}>{new Date(r.created_at).toLocaleString()}</td>
                   </tr>
