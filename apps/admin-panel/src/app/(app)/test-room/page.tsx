@@ -78,19 +78,16 @@ function ParticipantTile({ participant, isLocal }: { participant: Participant; i
 
   useEffect(() => {
     function update() {
-      setVideoTrack(participant.getTrackPublication(Track.Source.Camera) ?? null);
+      const camPub = participant.getTrackPublication(Track.Source.Camera) ?? null;
+      // For remote participants the track is only available after subscription
+      setVideoTrack(camPub?.isSubscribed !== false ? camPub : null);
       setMuted(participant.getTrackPublication(Track.Source.Microphone)?.isMuted ?? true);
-      const q = participant.connectionQuality as unknown as number;
-      setQuality(q === 3 ? "excellent" : q === 2 ? "good" : q === 1 ? "poor" : q === 0 ? "lost" : "unknown");
+      setQuality((participant.connectionQuality as unknown as string) || "unknown");
     }
     update();
-    participant.on("connectionQualityChanged" as Parameters<typeof participant.on>[0], update);
-    participant.on("trackPublished" as Parameters<typeof participant.on>[0], update);
-    participant.on("trackUnpublished" as Parameters<typeof participant.on>[0], update);
-    participant.on("trackMuted" as Parameters<typeof participant.on>[0], update);
-    participant.on("trackUnmuted" as Parameters<typeof participant.on>[0], update);
-    participant.on("trackSubscribed" as Parameters<typeof participant.on>[0], update);
-    return () => { participant.removeAllListeners(); };
+    const events = ["connectionQualityChanged","trackPublished","trackUnpublished","trackMuted","trackUnmuted","trackSubscribed","trackUnsubscribed"] as Parameters<typeof participant.on>[0][];
+    events.forEach(e => participant.on(e, update));
+    return () => { events.forEach(e => participant.off(e, update)); };
   }, [participant]);
 
   useEffect(() => {
@@ -218,59 +215,64 @@ export default function TestLabPage() {
     setTimeout(() => setCopied(null), 2000);
   }
 
-  function collectStats(room: Room): Stats {
+  async function collectStats(room: Room): Promise<Stats> {
     const lp = room.localParticipant;
-    const q = lp.connectionQuality as unknown as number;
-    const qualStr = q === 3 ? "excellent" : q === 2 ? "good" : q === 1 ? "poor" : q === 0 ? "lost" : "unknown";
-    const csMap: Record<number, string> = { 0: "disconnected", 1: "connecting", 2: "connected", 3: "reconnecting", 4: "disconnected" };
-    const cs = csMap[room.state as unknown as number] ?? "unknown";
 
-    // Aggregate track stats
-    let bytesSent = 0, bytesReceived = 0, packetLoss = 0, rtt = 0, jitter = 0, audioLevel = 0;
+    // ConnectionQuality and ConnectionState are string enums in livekit-client v2
+    const qualStr = (lp.connectionQuality as string) || "unknown";
+    const cs = (room.state as string) || "unknown";
+
+    let bytesSent = 0, bytesReceived = 0, packetLoss = 0, rtt = 0, jitter = 0;
     let fps: number | undefined; let resolution: string | undefined;
-    let count = 0;
 
+    // Resolution from attached video element
     for (const pub of lp.trackPublications.values()) {
       const track = pub.track;
       if (!track) continue;
-      audioLevel = Math.max(audioLevel, lp.audioLevel ?? 0);
       if (track.kind === Track.Kind.Video) {
         const el = track.attachedElements[0] as HTMLVideoElement | undefined;
-        if (el) {
-          resolution = `${el.videoWidth}×${el.videoHeight}`;
-        }
+        if (el && el.videoWidth) resolution = `${el.videoWidth}×${el.videoHeight}`;
       }
     }
 
-    // Pull WebRTC stats if available
-    const pc = (room as unknown as { engine?: { publisher?: { pc?: RTCPeerConnection } } })
-      ?.engine?.publisher?.pc;
-    if (pc) {
-      void pc.getStats().then(report => {
-        report.forEach(s => {
-          if (s.type === "outbound-rtp") {
-            bytesSent += (s as RTCOutboundRtpStreamStats).bytesSent ?? 0;
-            if (s.kind === "video") fps = (s as RTCOutboundRtpStreamStats & { framesPerSecond?: number }).framesPerSecond;
+    // Access pcManager via internal engine — path: room.engine.pcManager.{publisher,subscriber}
+    type PcManager = { publisher?: { getStats(): Promise<RTCStatsReport> }; subscriber?: { getStats(): Promise<RTCStatsReport> } };
+    type Engine = { pcManager?: PcManager };
+    const engine = (room as unknown as { engine?: Engine })?.engine;
+    const pcm = engine?.pcManager;
+
+    const reports: RTCStatsReport[] = [];
+    try {
+      if (pcm?.publisher) reports.push(await pcm.publisher.getStats());
+      if (pcm?.subscriber) reports.push(await pcm.subscriber.getStats());
+    } catch { /* getStats may fail if pc is closed */ }
+
+    for (const report of reports) {
+      report.forEach((s: RTCStats) => {
+        if (s.type === "outbound-rtp") {
+          bytesSent += (s as RTCOutboundRtpStreamStats).bytesSent ?? 0;
+          if ((s as RTCOutboundRtpStreamStats).kind === "video") {
+            fps = (s as RTCOutboundRtpStreamStats & { framesPerSecond?: number }).framesPerSecond ?? fps;
           }
-          if (s.type === "inbound-rtp") {
-            bytesReceived += (s as RTCInboundRtpStreamStats).bytesReceived ?? 0;
-            const pr = (s as RTCInboundRtpStreamStats & { packetsLost?: number; packetsReceived?: number });
-            const total = (pr.packetsLost ?? 0) + (pr.packetsReceived ?? 0);
-            if (total > 0) { packetLoss = ((pr.packetsLost ?? 0) / total) * 100; count++; }
-            jitter = Math.max(jitter, ((s as RTCInboundRtpStreamStats).jitter ?? 0) * 1000);
-          }
-          if (s.type === "candidate-pair" && (s as RTCIceCandidatePairStats).state === "succeeded") {
-            rtt = ((s as RTCIceCandidatePairStats).currentRoundTripTime ?? 0) * 1000;
-          }
-        });
+        }
+        if (s.type === "inbound-rtp") {
+          bytesReceived += (s as RTCInboundRtpStreamStats).bytesReceived ?? 0;
+          const pr = s as RTCInboundRtpStreamStats & { packetsLost?: number; packetsReceived?: number };
+          const total = (pr.packetsLost ?? 0) + (pr.packetsReceived ?? 0);
+          if (total > 0) packetLoss = Math.max(packetLoss, ((pr.packetsLost ?? 0) / total) * 100);
+          jitter = Math.max(jitter, ((s as RTCInboundRtpStreamStats).jitter ?? 0) * 1000);
+        }
+        if (s.type === "candidate-pair" && (s as RTCIceCandidatePairStats).state === "succeeded") {
+          rtt = Math.max(rtt, ((s as RTCIceCandidatePairStats).currentRoundTripTime ?? 0) * 1000);
+        }
       });
     }
-    void count;
 
     return {
       bytesSent, bytesReceived, packetLoss, roundTripTime: rtt, jitter,
       audioLevel: lp.audioLevel ?? 0,
-      connectionQuality: qualStr, connectionState: cs,
+      connectionQuality: qualStr,
+      connectionState: cs,
       participantCount: 1 + room.remoteParticipants.size,
       publishedTracks: lp.trackPublications.size,
       fps, resolution,
@@ -279,7 +281,7 @@ export default function TestLabPage() {
 
   function startStatsTimer(room: Room) {
     statsTimer.current = setInterval(() => {
-      setStats(collectStats(room));
+      void collectStats(room).then(setStats);
     }, 2000);
   }
 
@@ -310,7 +312,7 @@ export default function TestLabPage() {
       function syncParticipants() {
         setLocalParticipant(room.localParticipant);
         setRemoteParticipants(Array.from(room.remoteParticipants.values()));
-        setStats(collectStats(room));
+        void collectStats(room).then(setStats);
       }
 
       room.on(RoomEvent.ParticipantConnected, syncParticipants);
@@ -320,13 +322,8 @@ export default function TestLabPage() {
       room.on(RoomEvent.TrackMuted, syncParticipants);
       room.on(RoomEvent.TrackUnmuted, syncParticipants);
       room.on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
-        const csMap: Record<string, string> = {
-          [ConnectionState.Connected]: "connected",
-          [ConnectionState.Connecting]: "connecting",
-          [ConnectionState.Reconnecting]: "reconnecting",
-          [ConnectionState.Disconnected]: "disconnected",
-        };
-        setConnState(csMap[state] ?? String(state));
+        // ConnectionState is a string enum in livekit-client v2
+        setConnState(state as unknown as string);
       });
       room.on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
         if (statsTimer.current) clearInterval(statsTimer.current);
@@ -453,15 +450,23 @@ export default function TestLabPage() {
         </div>
 
         {/* Diagnostics */}
-        <DiagnosticsPanel stats={stats} onRefresh={() => { if (roomRef.current) setStats(collectStats(roomRef.current)); }} />
+        <DiagnosticsPanel stats={stats} onRefresh={() => { if (roomRef.current) void collectStats(roomRef.current).then(setStats); }} />
 
-        {/* Video grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12 }}>
+        {/* Video grid — PK battle: fixed 2 columns; broadcast: 1 large + rest small; default: auto-fill */}
+        <div style={{
+          display: "grid",
+          gridTemplateColumns:
+            roomType === "pk_battle"  ? "1fr 1fr" :
+            roomType === "broadcast"  ? "2fr 1fr" :
+            roomType === "one_to_one" ? "1fr 1fr" :
+            "repeat(auto-fill, minmax(240px, 1fr))",
+          gap: 12,
+        }}>
           {allParticipants.map(p => (
             <ParticipantTile key={p.identity} participant={p} isLocal={p.identity === localParticipant?.identity} />
           ))}
           {allParticipants.length === 0 && (
-            <div className="empty-state"><Users size={32} /><p>Waiting for participants…</p></div>
+            <div className="empty-state" style={{ gridColumn: "1 / -1" }}><Users size={32} /><p>Waiting for participants…</p></div>
           )}
         </div>
       </div>

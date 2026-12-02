@@ -136,7 +136,7 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "LIVEKIT_UNAVAILABLE", message: "LiveKit not configured" } });
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "RTC media server not configured" } });
     }
 
     const canPublish = PUBLISH_ROLES.has(role);
@@ -160,7 +160,7 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
 
     const token = await at.toJwt();
 
-    const serverUrl = process.env["LIVEKIT_EXTERNAL_URL"] ?? config.livekitApiUrl.replace("http://", "ws://").replace("https://", "wss://");
+    const serverUrl = process.env["RTC_EXTERNAL_URL"] ?? process.env["LIVEKIT_EXTERNAL_URL"] ?? config.livekitUrl;
 
     return reply.send({ token, server_url: serverUrl, identity, role, can_publish: canPublish });
   });

@@ -43,10 +43,10 @@ services:
       LIVEKIT_KEYS: "${RTC_API_KEY:?Set RTC_API_KEY}: ${RTC_API_SECRET:?Set RTC_API_SECRET}"
       LIVEKIT_REDIS_PASSWORD: ${REDIS_PASSWORD}
     ports:
-      # HTTP/WebSocket signalling
-      - "127.0.0.1:7880:7880"
+      # HTTP/WebSocket signalling — bind 0.0.0.0 so browser on Windows (IPv6 ::1) can reach it
+      - "0.0.0.0:7880:7880"
       # TCP media fallback
-      - "127.0.0.1:7881:7881"
+      - "0.0.0.0:7881:7881"
       # UDP media — wide range for RTC packets
       - "50000-50200:50000-50200/udp"
     volumes:
