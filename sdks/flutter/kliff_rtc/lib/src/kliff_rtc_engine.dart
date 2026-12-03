@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
-import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'kliff_room.dart';
 import 'models/room_config.dart';
@@ -7,63 +7,59 @@ import 'models/enums.dart';
 
 /// Entry point for the Kliff RTC SDK.
 ///
-/// Replaces the Agora [RtcEngine] singleton. Use one instance per app lifecycle.
+/// Create one instance per app lifecycle. Obtain a token bundle from
+/// [KliffTokenClient] (or your own backend service), then call [joinRoom].
 ///
 /// ```dart
+/// // 1. Init once at app start (native platforms only)
+/// if (!kIsWeb) LiveKitClient.initialize();
+///
+/// // 2. Create engine
 /// final engine = KliffRtcEngine();
-/// final room = await engine.joinRoom(config);
+///
+/// // 3. Fetch token from your backend
+/// final bundle = await myBackend.getToken(roomId, userId, role);
+///
+/// // 4. Join
+/// final room = await engine.joinRoom(KliffRoomConfig(
+///   bundle: bundle,
+///   identity: userId,
+///   role: KliffRole.host,
+///   roomType: KliffRoomType.groupCall,
+/// ));
+///
+/// // 5. Listen
 /// room.events.listen((event) { ... });
+///
+/// // 6. Leave
+/// await engine.leaveRoom();
 /// ```
 class KliffRtcEngine {
   KliffRoom? _currentRoom;
 
-  /// Join a room using a pre-fetched [KliffRoomConfig] from your backend.
-  ///
-  /// Your backend must call the Kliff RTC Control API to create a session and
-  /// return a short-lived participant JWT. Never pass LiveKit API key/secret
-  /// to Flutter — only the token and server URL.
+  /// Join a room using a [KliffRoomConfig] built from your backend token bundle.
+  /// Automatically disconnects any existing room first.
   Future<KliffRoom> joinRoom(KliffRoomConfig config) async {
-    // Disconnect any existing room before joining a new one.
     await leaveRoom();
 
     final room = Room();
-
     await room.connect(
-      config.serverUrl,
-      config.token,
+      config.bundle.serverUrl,
+      config.bundle.token,
       roomOptions: RoomOptions(
         adaptiveStream: config.adaptiveStream,
         dynacast: config.dynacast,
       ),
     );
 
-    // Auto-publish tracks for broadcasters.
-    if (config.role == KliffClientRole.broadcaster) {
-      await room.localParticipant?.setCameraEnabled(true);
-      await room.localParticipant?.setMicrophoneEnabled(true);
-    }
+    final canPublish = config.role.canPublish;
+    final useCamera = canPublish &&
+        config.startWithCamera &&
+        config.roomType != KliffRoomType.voiceRoom;
+    final useMic = canPublish && config.startWithMic;
 
-    _currentRoom = await KliffRoom.create(room);
-    return _currentRoom!;
-  }
-
-  /// Join a voice-only room (audio only, camera never published).
-  Future<KliffRoom> joinVoiceRoom(KliffRoomConfig config) async {
-    await leaveRoom();
-
-    final room = Room();
-    await room.connect(
-      config.serverUrl,
-      config.token,
-      roomOptions: RoomOptions(
-        adaptiveStream: config.adaptiveStream,
-        dynacast: config.dynacast,
-      ),
-    );
-
-    if (config.role == KliffClientRole.broadcaster) {
-      await room.localParticipant?.setMicrophoneEnabled(true);
-    }
+    if (useCamera) await room.localParticipant?.setCameraEnabled(true);
+    if (useMic) await room.localParticipant?.setMicrophoneEnabled(true);
 
     _currentRoom = await KliffRoom.create(room);
     return _currentRoom!;
@@ -77,26 +73,29 @@ class KliffRtcEngine {
     }
   }
 
-  /// The active [KliffRoom], or null if not joined.
+  /// The active [KliffRoom], or null when not joined.
   KliffRoom? get currentRoom => _currentRoom;
 
-  /// Convenience: mute local microphone in the active room.
-  Future<void> muteLocalAudio(bool muted) async {
-    await _currentRoom?.setMicrophoneEnabled(!muted);
-  }
+  // ── Convenience pass-throughs ─────────────────────────────────────────────
 
-  /// Convenience: mute local camera in the active room.
-  Future<void> muteLocalVideo(bool muted) async {
-    await _currentRoom?.setCameraEnabled(!muted);
-  }
+  Future<void> setMicrophoneEnabled(bool enabled) =>
+      _currentRoom?.setMicrophoneEnabled(enabled) ?? Future.value();
 
-  /// Convenience: switch camera in the active room.
-  Future<void> switchCamera() async {
-    await _currentRoom?.switchCamera();
-  }
+  Future<void> setCameraEnabled(bool enabled) =>
+      _currentRoom?.setCameraEnabled(enabled) ?? Future.value();
 
-  /// Clean up everything — call from your app dispose/lifecycle end.
-  Future<void> dispose() async {
-    await leaveRoom();
+  Future<void> switchCamera() =>
+      _currentRoom?.switchCamera() ?? Future.value();
+
+  Future<void> setScreenShareEnabled(bool enabled) =>
+      _currentRoom?.setScreenShareEnabled(enabled) ?? Future.value();
+
+  /// Call from your app's dispose / lifecycle end.
+  Future<void> dispose() => leaveRoom();
+
+  /// Initialize the LiveKit native layer. Call once at app startup on native
+  /// platforms before any WebRTC usage. Safe to skip on web.
+  static void initialize() {
+    if (!kIsWeb) LiveKitClient.initialize();
   }
 }

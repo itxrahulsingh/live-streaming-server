@@ -58,16 +58,58 @@ const SDKS = [
   {
     platform: "Flutter / Dart",
     icon: <Smartphone size={18} />,
-    pkg: "kliff_rtc_flutter",
-    install: "# Add to pubspec.yaml dependencies:\nkliff_rtc_flutter: ^1.0.0",
-    snippet: `import 'package:kliff_rtc_flutter/kliff_rtc_flutter.dart';
+    pkg: "kliff_rtc",
+    install: `# pubspec.yaml
+dependencies:
+  kliff_rtc: ^1.0.0`,
+    snippet: `import 'package:kliff_rtc/kliff_rtc.dart';
 
-final room = KliffRoom();
-await room.connect(
-  serverUrl,  // from token response
-  token,      // from token response
-  roomOptions: const RoomOptions(adaptiveStream: true),
-);`,
+// 1. Init once at app startup (native only)
+KliffRtcEngine.initialize();
+
+// 2. Create engine
+final engine = KliffRtcEngine();
+
+// 3. Fetch token bundle from your backend
+final client = KliffTokenClient(
+  baseUrl: 'https://api.yourapp.com',
+  appCredential: 'kliff_live_YOUR_CREDENTIAL',
+);
+final bundle = await client.createSession(
+  externalRoomId: 'room-\${callId}',
+  roomType: KliffRoomType.groupCall,
+  hostUserId: userId,
+  identity: userId,
+  role: KliffRole.host,
+);
+
+// 4. Join room
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: userId,
+  role: KliffRole.host,
+  roomType: KliffRoomType.groupCall,
+));
+
+// 5. Listen for events
+room.events.listen((event) {
+  switch (event) {
+    case KliffParticipantJoined(:final participant):
+      print('\${participant.name} joined');
+    case KliffParticipantLeft(:final participant):
+      print('\${participant.name} left');
+    case KliffConnectionStateChanged(:final state):
+      print('State: \$state');
+    default: break;
+  }
+});
+
+// 6. Render video
+KliffVideoView(participant: room.localParticipant, mirror: true)
+KliffVideoView(participant: remoteParticipant)
+
+// 7. Leave
+await engine.leaveRoom();`,
     color: "#54c5f8",
   },
   {
@@ -298,15 +340,40 @@ Content-Type: application/json
           </Section>
 
           <Section title="Step 3 — Connect with the Kliff RTC SDK">
-            <SubSection title="Flutter">
-              <CodeBlock lang="dart" code={`import 'package:kliff_rtc_flutter/kliff_rtc_flutter.dart';
+            <SubSection title="Flutter (kliff_rtc)">
+              <CodeBlock lang="dart" code={`import 'package:kliff_rtc/kliff_rtc.dart';
 
-final room = KliffRoom();
-await room.connect(
-  serverUrl,  // from token response
-  token,      // from token response
-  roomOptions: const RoomOptions(adaptiveStream: true),
-);`} />
+// token + serverUrl come from your backend (Step 1 + 2 above)
+final engine = KliffRtcEngine();
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: KliffTokenBundle(
+    serverUrl: serverUrl,
+    token: token,
+    sessionId: sessionId,
+  ),
+  identity: userId,
+  role: KliffRole.host,         // host | coHost | guest | viewer | moderator
+  roomType: KliffRoomType.groupCall,
+));
+
+// Render local video
+KliffVideoView(participant: room.localParticipant, mirror: true)
+
+// Listen for events (sealed class — exhaustive switch)
+room.events.listen((event) {
+  switch (event) {
+    case KliffParticipantJoined(:final participant):
+      setState(() => participants.add(participant));
+    case KliffParticipantLeft(:final participant):
+      setState(() => participants.remove(participant));
+    case KliffMuteStateChanged(:final participant, :final micMuted):
+      // update mute indicator
+      break;
+    case KliffRoomEnded():
+      Navigator.pop(context);
+    default: break;
+  }
+});`} />
             </SubSection>
             <SubSection title="iOS (Swift)">
               <CodeBlock lang="swift" code={`import KliffRTC
@@ -383,6 +450,177 @@ room.connect(serverUrl, token)`} />
                 </div>
               </div>
             ))}
+          </div>
+
+          {/* Flutter deep-dive */}
+          <div style={{ marginTop: 40 }}>
+            <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 700 }}>Flutter SDK — full guide</h2>
+            <p style={{ margin: "0 0 24px", fontSize: 13.5, color: "var(--text-muted)" }}>
+              The <code style={{ fontFamily: "var(--font-mono)" }}>kliff_rtc</code> package wraps our media engine with Kliff-specific room types, roles, and a token client. No engine internals are exposed.
+            </p>
+
+            <Section title="Installation">
+              <CodeBlock lang="yaml" code={`# pubspec.yaml
+dependencies:
+  kliff_rtc: ^1.0.0`} />
+              <div style={{ marginTop: 12 }}>
+                <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--text-muted)" }}>Android — <code style={{ fontFamily: "var(--font-mono)" }}>AndroidManifest.xml</code></p>
+                <CodeBlock lang="xml" code={`<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.INTERNET" />`} />
+              </div>
+              <div style={{ marginTop: 12 }}>
+                <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--text-muted)" }}>iOS — <code style={{ fontFamily: "var(--font-mono)" }}>Info.plist</code></p>
+                <CodeBlock lang="xml" code={`<key>NSCameraUsageDescription</key>
+<string>Camera is used for video calls</string>
+<key>NSMicrophoneUsageDescription</key>
+<string>Microphone is used for voice calls</string>`} />
+              </div>
+            </Section>
+
+            <Section title="Initialise once at startup">
+              <CodeBlock lang="dart" code={`void main() {
+  KliffRtcEngine.initialize(); // native only — no-op on Flutter web
+  runApp(const MyApp());
+}`} />
+            </Section>
+
+            <Section title="Fetch a token from your backend">
+              <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+                Use <code style={{ fontFamily: "var(--font-mono)" }}>KliffTokenClient</code> to call your backend (which calls the Kliff RTC Control API). Never call the control API directly from Flutter.
+              </p>
+              <CodeBlock lang="dart" code={`final client = KliffTokenClient(
+  baseUrl: 'https://api.yourapp.com',   // your own backend
+  appCredential: 'kliff_live_xxxx',
+);
+
+final bundle = await client.createSession(
+  externalRoomId: 'room-\${callId}',
+  roomType: KliffRoomType.groupCall,     // oneToOne | groupCall | voiceRoom | pkBattle | broadcast
+  hostUserId: currentUser.id,
+  identity: currentUser.id,
+  role: KliffRole.host,                  // host | coHost | guest | viewer | moderator
+  displayName: currentUser.displayName,
+);
+// bundle.serverUrl + bundle.token are ready to use`} />
+            </Section>
+
+            <Section title="Join a room">
+              <CodeBlock lang="dart" code={`final engine = KliffRtcEngine();
+
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: currentUser.id,
+  displayName: currentUser.displayName,
+  role: KliffRole.host,
+  roomType: KliffRoomType.groupCall,
+  startWithCamera: true,   // ignored for viewer role
+  startWithMic: true,
+));`} />
+            </Section>
+
+            <Section title="Render video">
+              <CodeBlock lang="dart" code={`// Local (mirror front camera)
+KliffVideoView(
+  participant: room.localParticipant,
+  mirror: true,
+  fit: KliffVideoFit.cover,
+)
+
+// Remote participant
+KliffVideoView(
+  participant: remoteParticipant,
+  fit: KliffVideoFit.cover,
+  // placeholder is an avatar circle by default
+)
+
+// PK battle — two streams side by side
+Row(children: [
+  Expanded(child: KliffVideoView(participant: host)),
+  Expanded(child: KliffVideoView(participant: coHost)),
+])`} />
+            </Section>
+
+            <Section title="Handle events">
+              <CodeBlock lang="dart" code={`room.events.listen((event) {
+  if (!mounted) return;
+  switch (event) {
+    case KliffParticipantJoined(:final participant):
+      setState(() => participants.add(participant));
+
+    case KliffParticipantLeft(:final participant):
+      setState(() => participants.removeWhere((p) => p == participant));
+
+    case KliffMuteStateChanged(:final participant, :final micMuted, :final cameraOff):
+      // update UI mute indicators
+
+    case KliffConnectionQualityChanged(:final participant, :final quality):
+      // show quality badge: excellent | good | poor | lost
+
+    case KliffActiveSpeakersChanged(:final speakers):
+      // highlight active speakers
+
+    case KliffConnectionStateChanged(:final state):
+      if (state == KliffConnectionState.reconnecting) showReconnectingBanner();
+
+    case KliffRoomEnded():
+      Navigator.of(context).pop();
+
+    default: break;
+  }
+});`} />
+            </Section>
+
+            <Section title="Media controls">
+              <CodeBlock lang="dart" code={`// Mic
+await engine.setMicrophoneEnabled(false); // mute
+await engine.setMicrophoneEnabled(true);  // unmute
+await room.toggleMicrophone();            // flip
+
+// Camera
+await engine.setCameraEnabled(false);
+await room.toggleCamera();
+await engine.switchCamera();              // flip front ↔ back
+
+// Screen share
+await engine.setScreenShareEnabled(true);
+
+// Mute a remote participant locally (this device only)
+room.setRemoteAudioMuted(remoteParticipant.identity, true);`} />
+            </Section>
+
+            <Section title="Room types — layout guide">
+              <div className="panel">
+                <table>
+                  <thead><tr><th>Room type</th><th>Suggested layout</th><th>Typical roles</th></tr></thead>
+                  <tbody>
+                    {[
+                      ["groupCall",  "Auto-fill grid (2–N tiles)",       "host, guest, viewer"],
+                      ["oneToOne",   "Two equal columns",                 "host, guest"],
+                      ["voiceRoom",  "Avatar list, no video",             "host, guest, viewer"],
+                      ["pkBattle",   "Two fixed columns side-by-side",    "host, coHost, viewer"],
+                      ["broadcast",  "Full-screen host + small viewers",  "host, viewer"],
+                    ].map(([t, l, r]) => (
+                      <tr key={t}>
+                        <td><code style={{ fontFamily: "var(--font-mono)" }}>{t}</code></td>
+                        <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{l}</td>
+                        <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{r}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Section>
+
+            <Section title="Leave and clean up">
+              <CodeBlock lang="dart" code={`// In your widget's dispose()
+@override
+void dispose() {
+  engine.dispose(); // leaves room + releases all tracks
+  client.dispose(); // closes HTTP client
+  super.dispose();
+}`} />
+            </Section>
           </div>
         </div>
       )}

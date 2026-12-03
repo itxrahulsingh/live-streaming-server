@@ -2,10 +2,10 @@
 import 'enums.dart';
 import 'participant.dart';
 
-/// Base class for all Kliff room events.
-abstract class KliffRoomEvent {}
+/// Base class for all Kliff room events emitted by [KliffRoom.events].
+sealed class KliffRoomEvent {}
 
-// ── Connection ─────────────────────────────────────────────────────────────
+// ── Connection ──────────────────────────────────────────────────────────────
 
 class KliffConnectionStateChanged extends KliffRoomEvent {
   final KliffConnectionState state;
@@ -13,7 +13,7 @@ class KliffConnectionStateChanged extends KliffRoomEvent {
   KliffConnectionStateChanged(this.state, {this.reason});
 }
 
-// ── Participants ───────────────────────────────────────────────────────────
+// ── Participants ─────────────────────────────────────────────────────────────
 
 class KliffParticipantJoined extends KliffRoomEvent {
   final KliffParticipant participant;
@@ -30,13 +30,13 @@ class KliffActiveSpeakersChanged extends KliffRoomEvent {
   KliffActiveSpeakersChanged(this.speakers);
 }
 
-// ── Tracks ─────────────────────────────────────────────────────────────────
+// ── Media ────────────────────────────────────────────────────────────────────
 
-class KliffUserMuteStateChanged extends KliffRoomEvent {
+class KliffMuteStateChanged extends KliffRoomEvent {
   final KliffParticipant participant;
-  final bool audioMuted;
-  final bool videoMuted;
-  KliffUserMuteStateChanged(this.participant, {required this.audioMuted, required this.videoMuted});
+  final bool micMuted;
+  final bool cameraOff;
+  KliffMuteStateChanged(this.participant, {required this.micMuted, required this.cameraOff});
 }
 
 class KliffRemoteVideoStateChanged extends KliffRoomEvent {
@@ -45,7 +45,13 @@ class KliffRemoteVideoStateChanged extends KliffRoomEvent {
   KliffRemoteVideoStateChanged(this.participant, {required this.enabled});
 }
 
-// ── Room ───────────────────────────────────────────────────────────────────
+class KliffConnectionQualityChanged extends KliffRoomEvent {
+  final KliffParticipant participant;
+  final KliffConnectionQuality quality;
+  KliffConnectionQualityChanged(this.participant, this.quality);
+}
+
+// ── Room lifecycle ───────────────────────────────────────────────────────────
 
 class KliffRoomEnded extends KliffRoomEvent {
   final String reason;

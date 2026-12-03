@@ -23,8 +23,7 @@ room:
   departure_timeout: 20
 
 # Webhook delivery — api_key must match RTC_API_KEY (passed via LIVEKIT_KEYS env var).
-# Uncomment once the control-api is running and you want real-time event processing.
-# webhook:
-#   urls:
-#     - http://control-api:8080/webhooks/rtc
-#   api_key: devkey
+webhook:
+  urls:
+    - http://control-api:8080/webhooks/rtc
+  api_key: devkey

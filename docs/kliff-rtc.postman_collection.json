@@ -1,0 +1,406 @@
+{
+  "info": {
+    "name": "Kliff RTC — Control API",
+    "description": "Complete API collection for the Kliff RTC platform.\n\n## Setup\n1. Set the `base_url` variable to your API host (default: `http://localhost:8080`).\n2. Set `app_credential` to your `kliff_live_…` credential from the admin panel.\n3. Set `admin_token` to a valid admin JWT (from POST /admin/auth/login).\n4. Run \"Create Session\" first — it auto-sets `session_id` for downstream requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "kliff-rtc-v1"
+  },
+  "variable": [
+    { "key": "base_url",       "value": "http://localhost:8080", "type": "string" },
+    { "key": "app_credential", "value": "kliff_live_YOUR_CREDENTIAL", "type": "string" },
+    { "key": "admin_token",    "value": "", "type": "string" },
+    { "key": "session_id",     "value": "", "type": "string" },
+    { "key": "room_name",      "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/health",
+            "description": "Returns service health, DB and Redis status."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Sessions",
+      "item": [
+        {
+          "name": "Create session",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const r = pm.response.json();",
+                  "if (r.session_id) {",
+                  "  pm.collectionVariables.set('session_id', r.session_id);",
+                  "  pm.collectionVariables.set('room_name', r.room_name);",
+                  "  console.log('session_id saved:', r.session_id);",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{app_credential}}" }
+            ],
+            "url": "{{base_url}}/sessions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"app_id\": \"YOUR_APP_ID\",\n  \"external_room_id\": \"room-{{$timestamp}}\",\n  \"room_type\": \"group_call\",\n  \"host_user_id\": \"user-001\"\n}"
+            },
+            "description": "Creates a new live session. Saves `session_id` and `room_name` to collection variables automatically."
+          }
+        },
+        {
+          "name": "Create session (idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{app_credential}}" }
+            ],
+            "url": "{{base_url}}/sessions",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"app_id\": \"YOUR_APP_ID\",\n  \"external_room_id\": \"room-stable-001\",\n  \"room_type\": \"one_to_one\",\n  \"host_user_id\": \"user-001\",\n  \"idempotency_key\": \"idem-key-001\"\n}"
+            },
+            "description": "Repeat requests with the same `idempotency_key` return the original session."
+          }
+        },
+        {
+          "name": "Issue token — host",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{app_credential}}" }
+            ],
+            "url": "{{base_url}}/sessions/{{session_id}}/token",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"user-001\",\n  \"role\": \"host\",\n  \"display_name\": \"Alice\"\n}"
+            },
+            "description": "Issues a JWT for a host participant. Returns `token` and `server_url` — both passed to the SDK."
+          }
+        },
+        {
+          "name": "Issue token — viewer",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{app_credential}}" }
+            ],
+            "url": "{{base_url}}/sessions/{{session_id}}/token",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"user-002\",\n  \"role\": \"viewer\",\n  \"display_name\": \"Bob (viewer)\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Issue token — co_host (PK battle)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{app_credential}}" }
+            ],
+            "url": "{{base_url}}/sessions/{{session_id}}/token",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": \"user-003\",\n  \"role\": \"co_host\",\n  \"display_name\": \"Carol (co-host)\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Auth",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const r = pm.response.json();",
+                  "if (r.token) pm.collectionVariables.set('admin_token', r.token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/admin/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"your-admin-password\"\n}"
+            },
+            "description": "Authenticates an admin user. Saves `admin_token` automatically."
+          }
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Applications",
+      "item": [
+        {
+          "name": "List applications",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/admin/apps?limit=20&offset=0",
+              "query": [
+                { "key": "limit",  "value": "20" },
+                { "key": "offset", "value": "0" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create application",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{base_url}}/admin/apps",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"My Mobile App\"\n}"
+            },
+            "description": "Creates a new application. The response includes the plaintext credential — copy it immediately, it will not be shown again."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Rooms",
+      "item": [
+        {
+          "name": "List active rooms",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/rooms"
+          }
+        },
+        {
+          "name": "Get room",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/rooms/{{room_name}}"
+          }
+        },
+        {
+          "name": "List participants",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/rooms/{{room_name}}/participants"
+          }
+        },
+        {
+          "name": "Remove participant",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/rooms/{{room_name}}/participants/PARTICIPANT_IDENTITY",
+            "description": "Kicks a participant from the room."
+          }
+        },
+        {
+          "name": "End room",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/rooms/{{room_name}}",
+            "description": "Terminates an active room and disconnects all participants."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Stats & Analytics",
+      "item": [
+        {
+          "name": "Dashboard stats",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/stats"
+          }
+        },
+        {
+          "name": "Usage summary",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/usage"
+          }
+        },
+        {
+          "name": "Analytics",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/admin/analytics?period=7d",
+              "query": [{ "key": "period", "value": "7d" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Media Nodes",
+      "item": [
+        {
+          "name": "List nodes",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/nodes"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Egress / Recording",
+      "item": [
+        {
+          "name": "List egress jobs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/egress"
+          }
+        },
+        {
+          "name": "Start recording",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{base_url}}/admin/egress",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room_name\": \"{{room_name}}\",\n  \"output_type\": \"mp4\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Audit Log",
+      "item": [
+        {
+          "name": "List audit events",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": {
+              "raw": "{{base_url}}/admin/audit?limit=50",
+              "query": [{ "key": "limit", "value": "50" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin — Webhooks",
+      "item": [
+        {
+          "name": "List webhook configs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/admin/webhooks"
+          }
+        },
+        {
+          "name": "Create webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{base_url}}/admin/webhooks",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"https://your-app.example.com/kliff-webhook\",\n  \"events\": [\"room.started\", \"room.ended\", \"participant.joined\", \"participant.left\"],\n  \"secret\": \"your-webhook-signing-secret\"\n}"
+            },
+            "description": "Register a URL to receive room and participant lifecycle events."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Internal",
+      "item": [
+        {
+          "name": "Reconcile webhook events",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{admin_token}}" }],
+            "url": "{{base_url}}/webhooks/reconcile",
+            "description": "Reprocesses any undelivered webhook events. Also runs automatically on a background schedule."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Test Room",
+      "item": [
+        {
+          "name": "Generate test token",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{base_url}}/admin/test/token",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"room_name\": \"test-room-001\",\n  \"identity\": \"test-user\",\n  \"role\": \"host\"\n}"
+            },
+            "description": "Issues a test token without requiring a session. For use in the admin test room only."
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{app_credential}}", "type": "string" }]
+  }
+}
