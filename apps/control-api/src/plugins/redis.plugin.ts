@@ -20,10 +20,13 @@ export default fp(async function redisPlugin(app: FastifyInstance) {
   }
 
   const client = new Redis(redisUrl, {
-    maxRetriesPerRequest: 1,
-    connectTimeout: 3000,
+    maxRetriesPerRequest: 3,
+    connectTimeout: 3_000,
+    commandTimeout: 2_000,
     lazyConnect: true,
-    enableReadyCheck: false,
+    enableReadyCheck: true,
+    // Reconnect with bounded exponential backoff — cap at 5 s.
+    retryStrategy: (times) => Math.min(times * 200, 5_000),
   });
 
   client.on("error", (err: unknown) => {

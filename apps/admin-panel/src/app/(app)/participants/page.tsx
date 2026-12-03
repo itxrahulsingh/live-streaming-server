@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   Users, Mic, MicOff, Video, VideoOff, Monitor, Eye,
   Search, ChevronLeft, ChevronRight, X, AlertTriangle,
-  Volume2, RefreshCw,
+  Volume2, RefreshCw, ShieldCheck,
 } from "lucide-react";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
@@ -56,6 +56,7 @@ function ParticipantDrawer({
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [selectedRole, setSelectedRole] = useState(participant.is_publisher ? "guest" : "viewer");
   const isActive = sessionStatus === "active" || sessionStatus === "pending";
 
   async function doMute(muted: boolean) {
@@ -65,7 +66,7 @@ function ParticipantDrawer({
       await apiPost(`/admin/rooms/${sessionId}/participants/${encodeURIComponent(participant.identity)}/mute`, { muted, tracks: ["microphone", "camera"] }, token);
       setMsg(muted ? "Muted microphone & camera" : "Unmuted microphone & camera");
       onAction();
-    } catch (e: unknown) { setMsg((e as Error).message); }
+    } catch (e: unknown) { setMsg(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
 
@@ -78,7 +79,18 @@ function ParticipantDrawer({
       setMsg("Participant removed");
       onAction();
       setTimeout(onClose, 1200);
-    } catch (e: unknown) { setMsg((e as Error).message); }
+    } catch (e: unknown) { setMsg(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+
+  async function doChangeRole() {
+    setBusy(true); setMsg(null);
+    try {
+      const token = getToken()!;
+      await apiPost(`/admin/rooms/${sessionId}/participants/${encodeURIComponent(participant.identity)}/role`, { role: selectedRole }, token);
+      setMsg(`Role changed to ${selectedRole}`);
+      onAction();
+    } catch (e: unknown) { setMsg(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   }
 
@@ -148,13 +160,39 @@ function ParticipantDrawer({
             </div>
           )}
 
+          {/* Role change */}
+          {isActive && (
+            <div style={{ marginTop: 20 }}>
+              <div style={{ fontWeight: 600, marginBottom: 10, fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}>
+                <ShieldCheck size={14} /> Change role
+              </div>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <select
+                  value={selectedRole}
+                  onChange={e => setSelectedRole(e.target.value)}
+                  className="form-input"
+                  style={{ width: "auto", fontSize: 13, padding: "5px 8px" }}
+                >
+                  <option value="host">Host — publish + moderate</option>
+                  <option value="co_host">Co-host — publish alongside host</option>
+                  <option value="guest">Guest — publish</option>
+                  <option value="viewer">Viewer — receive only</option>
+                  <option value="moderator">Moderator — publish + kick/mute</option>
+                </select>
+                <button className="btn btn-secondary btn-sm" onClick={() => void doChangeRole()} disabled={busy}>
+                  Apply
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Actions */}
           {isActive && (
-            <div style={{ marginTop: 24, display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button className="btn btn-secondary" onClick={() => doMute(!isMuted)} disabled={busy}>
+            <div style={{ marginTop: 16, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button className="btn btn-secondary" onClick={() => void doMute(!isMuted)} disabled={busy}>
                 {isMuted ? <><Mic size={14} /> Unmute</> : <><MicOff size={14} /> Mute</>}
               </button>
-              <button className="btn btn-danger" onClick={doKick} disabled={busy}>
+              <button className="btn btn-danger" onClick={() => void doKick()} disabled={busy}>
                 Kick participant
               </button>
             </div>

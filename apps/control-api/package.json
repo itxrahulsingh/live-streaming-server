@@ -14,6 +14,8 @@
     "test": "tsx --test src/**/*.test.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "@aws-sdk/s3-request-presigner": "^3.1184.0",
     "@fastify/cookie": "^11.1.5",
     "@fastify/cors": "10.0.2",
     "@fastify/jwt": "9.1.0",

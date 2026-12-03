@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 // Fixed-window counter per app credential. Falls back silently when Redis is unavailable.
+// Per-app overrides are stored in the applications table and merged over platform defaults.
 
 import type { Redis } from "ioredis";
+import type { Pool } from "pg";
 
 export type RateLimitConfig = {
   sessions: { max: number; windowSecs: number };   // POST /sessions
@@ -51,6 +53,40 @@ export async function checkRateLimit(
   } catch {
     // Redis error → fail open to avoid blocking legitimate traffic
     return { allowed: true, remaining: -1, resetAt: 0 };
+  }
+}
+
+// Load per-app rate limit config from DB, falling back to platform defaults.
+export async function getAppRateLimits(
+  db: Pool,
+  appId: string,
+): Promise<RateLimitConfig> {
+  try {
+    const row = await db.query<{
+      rate_limit_sessions_max: number | null;
+      rate_limit_sessions_window: number | null;
+      rate_limit_tokens_max: number | null;
+      rate_limit_tokens_window: number | null;
+    }>(
+      `SELECT rate_limit_sessions_max, rate_limit_sessions_window,
+              rate_limit_tokens_max, rate_limit_tokens_window
+       FROM applications WHERE id = $1`,
+      [appId],
+    );
+    if (!row.rows[0]) return DEFAULT_RATE_LIMITS;
+    const r = row.rows[0];
+    return {
+      sessions: {
+        max:        r.rate_limit_sessions_max    ?? DEFAULT_RATE_LIMITS.sessions.max,
+        windowSecs: r.rate_limit_sessions_window ?? DEFAULT_RATE_LIMITS.sessions.windowSecs,
+      },
+      tokens: {
+        max:        r.rate_limit_tokens_max    ?? DEFAULT_RATE_LIMITS.tokens.max,
+        windowSecs: r.rate_limit_tokens_window ?? DEFAULT_RATE_LIMITS.tokens.windowSecs,
+      },
+    };
+  } catch {
+    return DEFAULT_RATE_LIMITS;
   }
 }
 

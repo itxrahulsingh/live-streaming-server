@@ -5,7 +5,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   AppWindow, Plus, ChevronLeft, ChevronRight,
-  AlertCircle, Settings, Activity,
+  AlertCircle, Settings, Activity, Webhook,
 } from "lucide-react";
 import { apiGet, apiPost, ApiError } from "@/lib/api"; // apiPost used by revoke
 import { getToken } from "@/lib/auth";
@@ -127,6 +127,13 @@ export default function AppsPage() {
                         style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
                       >
                         <Activity size={12} /> Analytics
+                      </Link>
+                      <Link
+                        href={`/apps/${a.id}/webhooks`}
+                        className="btn btn-ghost btn-sm"
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        <Webhook size={12} /> Webhooks
                       </Link>
                       <Link
                         href={`/apps/${a.id}/edit`}

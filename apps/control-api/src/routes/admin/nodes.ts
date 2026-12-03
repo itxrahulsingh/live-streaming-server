@@ -154,6 +154,7 @@ export async function nodesAdminRoutes(app: FastifyInstance): Promise<void> {
     const turnSecret = process.env["TURN_SECRET"];
     const turnHost   = process.env["TURN_HOST"] ?? request.hostname ?? "localhost";
     const turnPort   = Number(process.env["TURN_PORT"] ?? "3478");
+    const turnsPort  = Number(process.env["TURNS_PORT"] ?? "443");
 
     if (!turnSecret) {
       return reply.code(503).send({ error: { code: "NOT_CONFIGURED", message: "TURN_SECRET is not set" } });
@@ -174,6 +175,7 @@ export async function nodesAdminRoutes(app: FastifyInstance): Promise<void> {
         `stun:${turnHost}:${turnPort}`,
         `turn:${turnHost}:${turnPort}?transport=udp`,
         `turn:${turnHost}:${turnPort}?transport=tcp`,
+        `turns:${turnHost}:${turnsPort}?transport=tcp`,
       ],
     };
   });

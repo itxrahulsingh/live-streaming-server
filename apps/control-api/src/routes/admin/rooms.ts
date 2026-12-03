@@ -367,4 +367,98 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
 
     return reply.send({ ok: true });
   });
+
+  // ── Mid-call role / permission change ────────────────────────────────────────
+  // Changes publish permissions live without disconnecting the participant.
+  // Role is stored in DB (participant_sessions); LiveKit permissions are updated immediately.
+  app.post("/rooms/:sessionId/participants/:identity/role", {
+    preHandler: requireAdmin,
+    schema: {
+      params: {
+        type: "object",
+        required: ["sessionId", "identity"],
+        properties: {
+          sessionId: { type: "string" },
+          identity:  { type: "string" },
+        },
+      },
+      body: {
+        type: "object",
+        required: ["role"],
+        properties: {
+          role: {
+            type: "string",
+            enum: ["host", "co_host", "guest", "viewer", "moderator"],
+            description: "New role — determines publish/subscribe/admin permissions",
+          },
+        },
+      },
+    },
+  }, async (request, reply) => {
+    const { sessionId, identity } = request.params as { sessionId: string; identity: string };
+    const { role } = request.body as { role: string };
+
+    const result = await app.db.query(
+      "SELECT rtc_room_name, status, app_id FROM sessions WHERE id = $1",
+      [sessionId],
+    );
+    if (!result.rows.length) {
+      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
+    }
+    const session = result.rows[0] as { rtc_room_name: string; status: string; app_id: string };
+
+    if (session.status === "ended" || session.status === "error") {
+      return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
+    }
+
+    if (!config.livekitApiKey || !config.livekitApiSecret) {
+      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
+    }
+
+    // Build new permission grant for the role.
+    const perm = roleToPermission(role);
+
+    try {
+      const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
+      await svc.updateParticipant(session.rtc_room_name, identity, { permission: perm });
+    } catch (err) {
+      request.log.warn({ err, sessionId, identity, role }, "failed to update participant permissions");
+      return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to update permissions on media server" } });
+    }
+
+    // Update role in DB for the open participant_session.
+    await app.db.query(
+      `UPDATE participant_sessions
+       SET role = $1, is_publisher = $2
+       WHERE session_id = $3 AND identity = $4 AND left_at IS NULL`,
+      [role, perm.canPublish, sessionId, identity],
+    );
+
+    const admin = request.adminUser!;
+    await app.db.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, resource_type, resource_id, metadata)
+       VALUES ('admin', $1, 'participant.role_change', 'participant', $2, $3)`,
+      [admin.sub, `${sessionId}/${identity}`, JSON.stringify({ new_role: role })],
+    );
+
+    return reply.send({ ok: true, identity, role, permissions: perm });
+  });
+}
+
+// Map a role name to LiveKit ParticipantPermission fields.
+function roleToPermission(role: string): {
+  canPublish: boolean; canSubscribe: boolean; canPublishData: boolean; hidden: boolean; recorder: boolean;
+} {
+  switch (role) {
+    case "host":
+    case "co_host":
+    case "guest":
+      return { canPublish: true,  canSubscribe: true,  canPublishData: true,  hidden: false, recorder: false };
+    case "moderator":
+      return { canPublish: true,  canSubscribe: true,  canPublishData: true,  hidden: false, recorder: false };
+    case "viewer":
+      return { canPublish: false, canSubscribe: true,  canPublishData: false, hidden: false, recorder: false };
+    default:
+      return { canPublish: false, canSubscribe: true,  canPublishData: false, hidden: false, recorder: false };
+  }
 }

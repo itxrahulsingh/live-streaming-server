@@ -12,13 +12,23 @@ import { DetailRow, DetailSection } from "@/components/DetailRow";
 
 type AuditEvent = {
   id: string; actor_type: string; actor_id: string; action: string;
-  resource_type: string | null; resource_id: string | null; created_at: string;
+  resource_type: string | null; resource_id: string | null;
+  metadata: string | null; created_at: string;
 };
 type PagedResponse = { items: AuditEvent[]; total: number };
 
 const PAGE_SIZE = 20;
 
-const ACTIONS = ["login", "logout", "create_app", "revoke_app", "terminate_room", "create_admin"];
+const ACTIONS = [
+  "login", "logout",
+  "create_app", "revoke_app",
+  "app.rate_limits.update", "app.rate_limits.reset",
+  "terminate_room",
+  "participant.role.change",
+  "recording.delete",
+  "create_admin",
+  "app.webhook.create", "app.webhook.update", "app.webhook.delete", "app.webhook.secret_rotated",
+];
 
 function actorBadge(type: string) {
   return <span className={`badge ${type === "admin" ? "badge-blue" : "badge-gray"}`}>{type}</span>;
@@ -135,6 +145,17 @@ export default function AuditPage() {
               <DetailRow label="Resource ID"   value={selected.resource_id ?? "—"} mono={!!selected.resource_id} copyable={selected.resource_id ?? undefined} />
               <DetailRow label="When"          value={new Date(selected.created_at).toLocaleString()} />
             </DetailSection>
+            {selected.metadata && (() => {
+              let parsed: unknown;
+              try { parsed = JSON.parse(selected.metadata); } catch { parsed = selected.metadata; }
+              return (
+                <DetailSection title="Metadata">
+                  <pre style={{ background: "var(--surface-raised)", borderRadius: 6, padding: "8px 12px", fontSize: 11, overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all", margin: 0 }}>
+                    {typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2)}
+                  </pre>
+                </DetailSection>
+              );
+            })()}
             <DetailSection title="Record">
               <DetailRow label="Event ID" value={selected.id} mono copyable={selected.id} />
             </DetailSection>

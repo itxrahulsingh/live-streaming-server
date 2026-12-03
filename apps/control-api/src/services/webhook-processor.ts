@@ -2,6 +2,7 @@
 
 import type { Pool } from "pg";
 import { recordParticipantJoin, recordParticipantLeave } from "../db/repositories/usage.js";
+import { dispatchOutboundEvent } from "./outbound-webhook.js";
 
 const PUBLISHER_ROLES = new Set(["host", "co_host", "guest", "moderator"]);
 
@@ -9,7 +10,11 @@ const EGRESS_STATUS_MAP: Record<number, string> = {
   0: "starting", 1: "active", 2: "ending", 3: "complete", 4: "failed", 5: "aborted",
 };
 
-type Logger = { info: (obj: unknown, msg?: string) => void; warn: (obj: unknown, msg?: string) => void };
+type Logger = {
+  info:  (obj: unknown, msg?: string) => void;
+  warn:  (obj: unknown, msg?: string) => void;
+  error: (obj: unknown, msg?: string) => void;
+};
 
 export async function processWebhookEvent(
   db: Pool,
@@ -32,6 +37,7 @@ export async function processWebhookEvent(
          WHERE rtc_room_name = $1 AND status NOT IN ('ended','error')`,
         [roomName],
       );
+      void dispatchForRoom(db, eventType, roomName, event, log);
       break;
     }
 
@@ -48,6 +54,7 @@ export async function processWebhookEvent(
            AND status IN ('starting','active','ending')`,
         [roomName],
       );
+      void dispatchForRoom(db, eventType, roomName, event, log);
       break;
     }
 
@@ -73,6 +80,8 @@ export async function processWebhookEvent(
            VALUES ('participant', $1, 'participant.join', 'session', $2)`,
           [identity ?? "unknown", sessionId],
         );
+        void dispatchOutboundEvent(db, appId, eventType, roomName, sessionId,
+          { identity, role, participant }, log);
       }
       break;
     }
@@ -81,17 +90,19 @@ export async function processWebhookEvent(
       if (!roomName || !participant) break;
       const identity = participant["identity"] as string | undefined;
       const sessionRow = await db.query(
-        `SELECT id FROM sessions WHERE rtc_room_name = $1 LIMIT 1`,
+        `SELECT id, app_id FROM sessions WHERE rtc_room_name = $1 LIMIT 1`,
         [roomName],
       );
       if (sessionRow.rows.length > 0) {
-        const { id: sessionId } = sessionRow.rows[0] as { id: string };
+        const { id: sessionId, app_id: appId } = sessionRow.rows[0] as { id: string; app_id: string };
         await recordParticipantLeave(db, { sessionId, identity: identity ?? "unknown" });
         await db.query(
           `INSERT INTO audit_events (actor_type, actor_id, action, resource_type, resource_id)
            VALUES ('participant', $1, 'participant.leave', 'session', $2)`,
           [identity ?? "unknown", sessionId],
         );
+        void dispatchOutboundEvent(db, appId, eventType, roomName, sessionId,
+          { identity, participant }, log);
       }
       break;
     }
@@ -140,11 +151,47 @@ export async function processWebhookEvent(
          WHERE egress_id = $7`,
         [status, error, startedAt, endedAt, outputUrl, JSON.stringify(egressInfo), egressId],
       );
+      // Dispatch outbound for the session that owns this egress job.
+      void (async () => {
+        const ejRow = await db.query(
+          `SELECT s.id, s.app_id FROM egress_jobs ej JOIN sessions s ON s.id = ej.session_id
+           WHERE ej.egress_id = $1 LIMIT 1`,
+          [egressId],
+        );
+        if (ejRow.rows.length > 0) {
+          const { id: sessionId, app_id: appId } = ejRow.rows[0] as { id: string; app_id: string };
+          void dispatchOutboundEvent(db, appId, eventType, roomName ?? null, sessionId,
+            { egressId, status, outputUrl }, log);
+        }
+      })();
       break;
     }
 
     default:
       log.info({ eventType }, "webhook: unhandled event type (stored, not processed)");
+  }
+}
+
+// Looks up appId by roomName, then dispatches. Used by room_started / room_finished
+// where we don't have appId available without a query.
+async function dispatchForRoom(
+  db: Pool,
+  eventType: string,
+  roomName: string,
+  event: Record<string, unknown>,
+  log: Logger,
+): Promise<void> {
+  try {
+    const row = await db.query(
+      `SELECT id, app_id FROM sessions WHERE rtc_room_name = $1 LIMIT 1`,
+      [roomName],
+    );
+    if (!row.rows.length) return;
+    const { id: sessionId, app_id: appId } = row.rows[0] as { id: string; app_id: string };
+    await dispatchOutboundEvent(db, appId, eventType, roomName, sessionId,
+      { room: event["room"] }, log);
+  } catch (err) {
+    log.error({ err, eventType, roomName }, "dispatchForRoom error");
   }
 }
 

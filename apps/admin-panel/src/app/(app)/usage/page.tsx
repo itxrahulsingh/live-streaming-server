@@ -3,13 +3,14 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Activity, Clock, Eye, Mic, AlertCircle } from "lucide-react";
+import { Activity, Clock, Eye, Mic, AlertCircle, Users, ExternalLink, Gauge } from "lucide-react";
 import {
-  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell, Legend,
+  BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
 } from "recharts";
 import { apiGet, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import LiveIndicator from "@/components/LiveIndicator";
+import Link from "next/link";
 
 type UsageSummary = {
   total_participant_sessions: number;
@@ -87,10 +88,13 @@ export default function UsagePage() {
       {data && (
         <div className="stats-grid" style={{ marginBottom: 24 }}>
           {[
-            { label: "Total sessions", value: data.total_participant_sessions.toLocaleString(), icon: <Activity size={16} />, color: "#3b82f6", bg: "rgba(59,130,246,0.1)" },
-            { label: "Total minutes",  value: fmtMinutes(data.total_minutes),                   icon: <Clock size={16} />,    color: "#a78bfa", bg: "rgba(167,139,250,0.1)" },
-            { label: "Publisher min",  value: fmtMinutes(data.publisher_minutes),               icon: <Mic size={16} />,      color: "#3fb950", bg: "rgba(63,185,80,0.1)" },
-            { label: "Viewer min",     value: fmtMinutes(data.viewer_minutes),                  icon: <Eye size={16} />,      color: "#d29922", bg: "rgba(210,153,34,0.1)" },
+            { label: "Participant sessions", value: data.total_participant_sessions.toLocaleString(), icon: <Activity size={16} />, color: "#3b82f6", bg: "rgba(59,130,246,0.1)" },
+            { label: "Total minutes",        value: fmtMinutes(data.total_minutes),                   icon: <Clock size={16} />,    color: "#a78bfa", bg: "rgba(167,139,250,0.1)" },
+            { label: "Publisher min",        value: fmtMinutes(data.publisher_minutes),               icon: <Mic size={16} />,      color: "#3fb950", bg: "rgba(63,185,80,0.1)" },
+            { label: "Viewer min",           value: fmtMinutes(data.viewer_minutes),                  icon: <Eye size={16} />,      color: "#d29922", bg: "rgba(210,153,34,0.1)" },
+            ...(data.peak_concurrent != null ? [{
+              label: "Peak concurrent", value: String(data.peak_concurrent), icon: <Users size={16} />, color: "#ef4444", bg: "rgba(239,68,68,0.1)",
+            }] : []),
           ].map(s => (
             <div className="stat-card" key={s.label}>
               <div className="stat-card-icon" style={{ background: s.bg, color: s.color }}>{s.icon}</div>
@@ -128,7 +132,7 @@ export default function UsagePage() {
           <div className="table-wrap">
             <table>
               <thead>
-                <tr><th>App</th><th>Publisher min</th><th>Viewer min</th><th>Total min</th></tr>
+                <tr><th>App</th><th>Publisher min</th><th>Viewer min</th><th>Total min</th><th></th></tr>
               </thead>
               <tbody>
                 {data!.by_app.map((a, i) => (
@@ -137,6 +141,16 @@ export default function UsagePage() {
                     <td>{fmtMinutes(a.publisher_minutes)}</td>
                     <td>{fmtMinutes(a.viewer_minutes)}</td>
                     <td style={{ color: "var(--text-muted)" }}>{fmtMinutes(a.publisher_minutes + a.viewer_minutes)}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <Link href={`/apps/${a.app_id}`} className="btn btn-xs btn-ghost" title="App details" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <ExternalLink size={11} /> Details
+                        </Link>
+                        <Link href={`/apps/${a.app_id}?tab=rate-limits`} className="btn btn-xs btn-ghost" title="Rate limits" style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
+                          <Gauge size={11} /> Limits
+                        </Link>
+                      </div>
+                    </td>
                   </tr>
                 ))}
               </tbody>

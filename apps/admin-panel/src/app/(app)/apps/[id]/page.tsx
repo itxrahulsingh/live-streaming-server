@@ -6,13 +6,13 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft, Video, TrendingUp, Clock, AlertCircle,
   ChevronLeft, ChevronRight, Users, ExternalLink, Settings,
-  Mic, Eye, Activity,
+  Mic, Eye, Activity, Webhook, Gauge, Save, RotateCcw, Info,
 } from "lucide-react";
 import {
   AreaChart, Area, BarChart, Bar, XAxis, YAxis, Tooltip,
   ResponsiveContainer, CartesianGrid, Cell, Legend,
 } from "recharts";
-import { apiGet, ApiError } from "@/lib/api";
+import { apiGet, apiPut, apiDelete, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import LiveIndicator from "@/components/LiveIndicator";
 import Drawer from "@/components/Drawer";
@@ -54,6 +54,15 @@ type Participant = {
   is_publisher: boolean; joined_at: string; left_at: string | null;
   duration_secs: number | null; external_room_id: string; room_type: string;
 };
+type RateLimitEntry = { max: number; windowSecs: number };
+type RateLimitCurrent = { count: number; max: number; resetAt: number };
+type RateLimits = {
+  redis_available: boolean;
+  platform_defaults: { sessions: RateLimitEntry; tokens: RateLimitEntry };
+  overrides: { sessions: RateLimitEntry | null; tokens: RateLimitEntry | null };
+  effective: { sessions: RateLimitEntry; tokens: RateLimitEntry };
+  current: { sessions: RateLimitCurrent; tokens: RateLimitCurrent };
+};
 
 const ROOM_TYPE_LABEL: Record<string, string> = {
   one_to_one: "1-to-1", group_call: "Group", voice_room: "Voice",
@@ -81,7 +90,7 @@ function fmtMinutes(m: number) {
 export default function AppDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
-  const [tab, setTab] = useState<"sessions" | "usage">("sessions");
+  const [tab, setTab] = useState<"sessions" | "usage" | "rate-limits">("sessions");
 
   // ── App + sessions state ──────────────────────────────────────────────────
   const [app, setApp] = useState<AppDetail | null>(null);
@@ -106,6 +115,15 @@ export default function AppDetailPage({ params }: { params: Promise<{ id: string
   const [usageLoading, setUsageLoading] = useState(false);
   const [partPage, setPartPage] = useState(0);
   const [partLoading, setPartLoading] = useState(false);
+
+  // ── Rate limits state ─────────────────────────────────────────────────────
+  const [rl, setRl] = useState<RateLimits | null>(null);
+  const [rlLoading, setRlLoading] = useState(false);
+  const [rlSaving, setRlSaving] = useState(false);
+  const [rlMsg, setRlMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [rlForm, setRlForm] = useState({
+    sessions_max: "", sessions_window: "", tokens_max: "", tokens_window: "",
+  });
 
   const loadApp = useCallback(async () => {
     const token = getToken();
@@ -161,9 +179,27 @@ export default function AppDetailPage({ params }: { params: Promise<{ id: string
     finally { setPartLoading(false); }
   }, [id, partPage]);
 
+  const loadRateLimits = useCallback(async () => {
+    const token = getToken();
+    if (!token) return;
+    setRlLoading(true);
+    try {
+      const data = await apiGet<RateLimits>(`/admin/apps/${id}/rate-limits`, token);
+      setRl(data);
+      setRlForm({
+        sessions_max:    data.overrides.sessions?.max      != null ? String(data.overrides.sessions.max)      : "",
+        sessions_window: data.overrides.sessions?.windowSecs != null ? String(data.overrides.sessions.windowSecs) : "",
+        tokens_max:      data.overrides.tokens?.max        != null ? String(data.overrides.tokens.max)        : "",
+        tokens_window:   data.overrides.tokens?.windowSecs   != null ? String(data.overrides.tokens.windowSecs)   : "",
+      });
+    } catch { /* non-fatal */ }
+    finally { setRlLoading(false); }
+  }, [id]);
+
   useEffect(() => { void loadApp(); }, [loadApp]);
   useEffect(() => { void loadSessions(); }, [loadSessions]);
   useEffect(() => { if (tab === "usage") { void loadUsage(); void loadParticipants(); } }, [tab, loadUsage, loadParticipants]);
+  useEffect(() => { if (tab === "rate-limits") { void loadRateLimits(); } }, [tab, loadRateLimits]);
 
   const trendData = (analytics?.buckets ?? []).map(b => ({
     name: granularity === "hour"
@@ -204,6 +240,9 @@ export default function AppDetailPage({ params }: { params: Promise<{ id: string
           </div>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <Link href={`/apps/${id}/webhooks`} className="btn btn-ghost btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <Webhook size={13} /> Webhooks
+          </Link>
           <Link href={`/apps/${id}/edit`} className="btn btn-ghost btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
             <Settings size={13} /> Edit app
           </Link>
@@ -236,8 +275,9 @@ export default function AppDetailPage({ params }: { params: Promise<{ id: string
       {/* Tab switcher */}
       <div style={{ display: "flex", gap: 4, marginBottom: 20, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
         {([
-          { key: "sessions", label: "Sessions",        icon: <Video size={14} /> },
-          { key: "usage",    label: "Usage & Minutes",  icon: <Activity size={14} /> },
+          { key: "sessions",    label: "Sessions",        icon: <Video size={14} /> },
+          { key: "usage",       label: "Usage & Minutes",  icon: <Activity size={14} /> },
+          { key: "rate-limits", label: "Rate limits",      icon: <Gauge size={14} /> },
         ] as const).map(t => (
           <button
             key={t.key}
@@ -518,6 +558,170 @@ export default function AppDetailPage({ params }: { params: Promise<{ id: string
               )}
             </>
           )}
+        </>
+      )}
+
+      {/* ── Rate limits tab ──────────────────────────────────────────────────── */}
+      {tab === "rate-limits" && (
+        <>
+          {rlLoading && !rl ? (
+            <div className="empty-state"><span className="spinner" /></div>
+          ) : rl ? (
+            <>
+              {!rl.redis_available && (
+                <div className="alert alert-warning" style={{ marginBottom: 16 }}>
+                  <Info size={14} /> Redis unavailable — rate limiting is disabled. Counters show 0.
+                </div>
+              )}
+
+              {rlMsg && (
+                <div className={`alert alert-${rlMsg.type === "success" ? "success" : "error"}`} style={{ marginBottom: 16 }}>
+                  {rlMsg.text}
+                </div>
+              )}
+
+              {/* Current usage */}
+              <div className="stats-grid" style={{ marginBottom: 24 }}>
+                {([
+                  {
+                    label: "Sessions used",
+                    cur: rl.current.sessions,
+                    color: (rl.current.sessions.max - rl.current.sessions.count) < 5 ? "#ef4444" : "#3fb950",
+                    bg: "rgba(63,185,80,0.1)",
+                  },
+                  {
+                    label: "Tokens used",
+                    cur: rl.current.tokens,
+                    color: (rl.current.tokens.max - rl.current.tokens.count) < 10 ? "#ef4444" : "#3b82f6",
+                    bg: "rgba(59,130,246,0.1)",
+                  },
+                ] as const).map(s => {
+                  const remaining = s.cur.max - s.cur.count;
+                  const resetDate = s.cur.resetAt ? new Date(s.cur.resetAt * 1000).toLocaleTimeString() : null;
+                  return (
+                    <div className="stat-card" key={s.label}>
+                      <div className="stat-card-icon" style={{ background: s.bg, color: s.color }}><Gauge size={16} /></div>
+                      <div className="stat-card-label">{s.label}</div>
+                      <div className="stat-card-value" style={{ color: s.color, fontSize: 20 }}>{s.cur.count} / {s.cur.max}</div>
+                      <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                        {remaining} remaining{resetDate ? ` · resets ${resetDate}` : ""}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
+                {/* Effective limits */}
+                <div className="panel">
+                  <div className="panel-header"><h2>Effective limits</h2></div>
+                  <div className="panel-body" style={{ padding: "12px 16px" }}>
+                    <table style={{ width: "100%", fontSize: 13 }}>
+                      <thead>
+                        <tr>
+                          <th style={{ textAlign: "left", color: "var(--text-muted)", fontWeight: 500, paddingBottom: 8 }}>Limit type</th>
+                          <th style={{ textAlign: "right", color: "var(--text-muted)", fontWeight: 500, paddingBottom: 8 }}>Max</th>
+                          <th style={{ textAlign: "right", color: "var(--text-muted)", fontWeight: 500, paddingBottom: 8 }}>Window</th>
+                          <th style={{ textAlign: "right", color: "var(--text-muted)", fontWeight: 500, paddingBottom: 8 }}>Source</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(["sessions", "tokens"] as const).map(type => {
+                          const hasOverride = rl.overrides[type] !== null;
+                          return (
+                            <tr key={type}>
+                              <td style={{ padding: "6px 0", fontWeight: 500, textTransform: "capitalize" }}>{type}</td>
+                              <td style={{ textAlign: "right" }}>{rl.effective[type].max}</td>
+                              <td style={{ textAlign: "right", color: "var(--text-muted)" }}>{rl.effective[type].windowSecs}s</td>
+                              <td style={{ textAlign: "right" }}>
+                                <span className={`badge ${hasOverride ? "badge-yellow" : "badge-blue"}`}>
+                                  {hasOverride ? "override" : "platform default"}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    <div style={{ marginTop: 12, fontSize: 11, color: "var(--text-muted)" }}>
+                      Platform defaults — sessions: {rl.platform_defaults.sessions.max}/{rl.platform_defaults.sessions.windowSecs}s,
+                      tokens: {rl.platform_defaults.tokens.max}/{rl.platform_defaults.tokens.windowSecs}s
+                    </div>
+                  </div>
+                </div>
+
+                {/* Override form */}
+                <div className="panel">
+                  <div className="panel-header"><h2>Override limits</h2></div>
+                  <div className="panel-body" style={{ padding: "12px 16px" }}>
+                    <p style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 12 }}>
+                      Leave blank to use the platform default. Changes take effect immediately.
+                    </p>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+                      {[
+                        { key: "sessions_max" as const,    label: "Sessions max",    placeholder: String(rl.platform_defaults.sessions.max) },
+                        { key: "sessions_window" as const, label: "Sessions window (s)", placeholder: String(rl.platform_defaults.sessions.windowSecs) },
+                        { key: "tokens_max" as const,      label: "Tokens max",      placeholder: String(rl.platform_defaults.tokens.max) },
+                        { key: "tokens_window" as const,   label: "Tokens window (s)", placeholder: String(rl.platform_defaults.tokens.windowSecs) },
+                      ].map(f => (
+                        <div key={f.key}>
+                          <label style={{ fontSize: 11, color: "var(--text-muted)", display: "block", marginBottom: 4 }}>{f.label}</label>
+                          <input
+                            className="form-input"
+                            type="number"
+                            min={1}
+                            placeholder={`default: ${f.placeholder}`}
+                            value={rlForm[f.key]}
+                            onChange={e => setRlForm(prev => ({ ...prev, [f.key]: e.target.value }))}
+                            style={{ fontSize: 13, padding: "5px 8px" }}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ display: "flex", gap: 8, marginTop: 14 }}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        disabled={rlSaving}
+                        onClick={async () => {
+                          setRlSaving(true); setRlMsg(null);
+                          try {
+                            const body: Record<string, number | null> = {};
+                            for (const k of ["sessions_max", "sessions_window", "tokens_max", "tokens_window"] as const) {
+                              body[k] = rlForm[k] !== "" ? Number(rlForm[k]) : null;
+                            }
+                            await apiPut(`/admin/apps/${id}/rate-limits`, body);
+                            setRlMsg({ type: "success", text: "Rate limits updated." });
+                            void loadRateLimits();
+                          } catch (e) {
+                            setRlMsg({ type: "error", text: e instanceof Error ? e.message : String(e) });
+                          } finally { setRlSaving(false); }
+                        }}
+                      >
+                        <Save size={13} /> {rlSaving ? "Saving…" : "Save overrides"}
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        disabled={rlSaving}
+                        onClick={async () => {
+                          if (!confirm("Reset all overrides and counters for this app to platform defaults?")) return;
+                          setRlSaving(true); setRlMsg(null);
+                          try {
+                            await apiDelete(`/admin/apps/${id}/rate-limits`);
+                            setRlMsg({ type: "success", text: "Overrides cleared and counters reset." });
+                            void loadRateLimits();
+                          } catch (e) {
+                            setRlMsg({ type: "error", text: e instanceof Error ? e.message : String(e) });
+                          } finally { setRlSaving(false); }
+                        }}
+                      >
+                        <RotateCcw size={13} /> Reset to defaults
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : null}
         </>
       )}
 

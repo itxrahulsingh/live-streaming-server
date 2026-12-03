@@ -5,12 +5,13 @@ import { useCallback, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import {
   Radio, Square, RefreshCw, Plus, X, ChevronLeft, ChevronRight,
-  FileVideo, Rss, Video, Download, AlertTriangle, CheckCircle, Loader,
+  FileVideo, Rss, Video, Download, AlertTriangle, CheckCircle, Loader, Film,
 } from "lucide-react";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import { useLive } from "@/lib/use-live";
 import LiveIndicator from "@/components/LiveIndicator";
+import Link from "next/link";
 
 type EgressJob = {
   id: string; session_id: string; egress_id: string;
@@ -453,9 +454,16 @@ export default function EgressPage() {
                           {new Date(j.started_at).toLocaleString()}
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          <button className="btn btn-ghost btn-sm" onClick={e => { e.stopPropagation(); setSelected(j); }}>
-                            Details
-                          </button>
+                          <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                            {j.status === "complete" && j.output_type === "file" && (
+                              <Link href="/recordings" className="btn btn-ghost btn-sm" style={{ display: "inline-flex", alignItems: "center", gap: 3 }} onClick={e => e.stopPropagation()}>
+                                <Film size={12} /> Recording
+                              </Link>
+                            )}
+                            <button className="btn btn-ghost btn-sm" onClick={e => { e.stopPropagation(); setSelected(j); }}>
+                              Details
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );

@@ -12,7 +12,7 @@ import {
 } from "../db/repositories/sessions.js";
 import { getAppFeatures, checkRoomTypeAllowed } from "../db/repositories/features.js";
 import { loadConfig } from "../config.js";
-import { checkRateLimit, DEFAULT_RATE_LIMITS } from "../services/app-rate-limiter.js";
+import { checkRateLimit, getAppRateLimits } from "../services/app-rate-limiter.js";
 
 const ROOM_TYPES = new Set<RoomType>([
   "one_to_one",
@@ -92,8 +92,9 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
       host_user_id: string; max_participants?: number; idempotency_key?: string;
     };
 
-    // Per-app rate limit check
-    const rlResult = await checkRateLimit(app_.redis, credential.id, "sessions", DEFAULT_RATE_LIMITS);
+    // Per-app rate limit check (limits loaded from DB, fall back to platform defaults)
+    const appLimits = await getAppRateLimits(app_.db, credential.id);
+    const rlResult = await checkRateLimit(app_.redis, credential.id, "sessions", appLimits);
     if (!rlResult.allowed) {
       return reply.code(429)
         .header("Retry-After", String(rlResult.retryAfter))
@@ -231,7 +232,8 @@ export async function sessionRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Per-app rate limit check
-    const rlResult = await checkRateLimit(app_.redis, credential.id, "tokens", DEFAULT_RATE_LIMITS);
+    const appLimits = await getAppRateLimits(app_.db, credential.id);
+    const rlResult = await checkRateLimit(app_.redis, credential.id, "tokens", appLimits);
     if (!rlResult.allowed) {
       return reply.code(429)
         .header("Retry-After", String(rlResult.retryAfter))

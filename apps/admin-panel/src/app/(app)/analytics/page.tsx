@@ -11,6 +11,7 @@ import { apiGet, ApiError } from "@/lib/api";
 import { getToken } from "@/lib/auth";
 import { useLive } from "@/lib/use-live";
 import LiveIndicator from "@/components/LiveIndicator";
+import Link from "next/link";
 
 type AnalyticsData = {
   period_days: number;
@@ -203,8 +204,10 @@ export default function AnalyticsPage() {
                 const pct = apps.apps[0]?.total ? Math.round((a.total / apps.apps[0].total) * 100) : 0;
                 return (
                   <div key={a.app_id} style={{ marginBottom: 14 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
-                      <span style={{ fontWeight: 500 }}>{a.app_name}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, marginBottom: 4 }}>
+                      <Link href={`/apps/${a.app_id}`} style={{ fontWeight: 500, color: "var(--text)", textDecoration: "none" }} className="hover-accent">
+                        {a.app_name}
+                      </Link>
                       <span style={{ color: "var(--text-muted)" }}>{a.total} sessions</span>
                     </div>
                     <div style={{ height: 6, background: "var(--bg)", borderRadius: 999, overflow: "hidden" }}>

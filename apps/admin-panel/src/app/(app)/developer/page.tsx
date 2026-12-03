@@ -52,7 +52,10 @@ function SubSection({ title, children }: { title: string; children: React.ReactN
   );
 }
 
-const BASE_URL = "https://your-api-host.com/api/v1";
+const API_BASE = (typeof window !== "undefined"
+  ? (process.env.NEXT_PUBLIC_CONTROL_API_URL ?? window.location.origin)
+  : (process.env.NEXT_PUBLIC_CONTROL_API_URL ?? "http://localhost:8080"));
+const BASE_URL = `${API_BASE}/api/v1`;
 
 const SDKS = [
   {
@@ -187,7 +190,7 @@ export default function DeveloperPage() {
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <a
-            href="http://localhost:8080/docs"
+            href={`${API_BASE}/docs`}
             target="_blank"
             rel="noreferrer"
             className="btn btn-ghost btn-sm"
@@ -195,7 +198,7 @@ export default function DeveloperPage() {
             <ExternalLink size={13} /> Swagger UI
           </a>
           <a
-            href="http://localhost:8080/docs/json"
+            href={`${API_BASE}/docs/json`}
             download="kliff-rtc-openapi.json"
             className="btn btn-primary btn-sm"
           >
@@ -1136,14 +1139,14 @@ RTC_API_SECRET=your-api-secret
                 <div className="panel-header"><h2>URL import (live)</h2></div>
                 <div className="panel-body">
                   <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--text-muted)" }}>Import → Link → paste URL:</p>
-                  <CodeBlock code="http://localhost:8080/docs/json" />
+                  <CodeBlock code={`${API_BASE.replace("/api/v1", "")}/docs/json`} />
                 </div>
               </div>
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="panel-header"><h2>File download</h2></div>
                 <div className="panel-body">
                   <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--text-muted)" }}>Download then drag into Postman/Insomnia:</p>
-                  <a href="http://localhost:8080/docs/json" download="kliff-rtc-openapi.json" className="btn btn-primary btn-sm">
+                  <a href={`${API_BASE}/docs/json`} download="kliff-rtc-openapi.json" className="btn btn-primary btn-sm">
                     <Download size={13} /> Download OpenAPI spec
                   </a>
                 </div>
@@ -1153,7 +1156,7 @@ RTC_API_SECRET=your-api-secret
 
           <Section title="Quick test with curl">
             <SubSection title="Create a session">
-              <CodeBlock code={`curl -X POST http://localhost:8080/sessions \\
+              <CodeBlock code={`curl -X POST ${API_BASE}/sessions \\
   -H "Authorization: Bearer kliff_<credential>" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -1164,7 +1167,7 @@ RTC_API_SECRET=your-api-secret
   }'`} />
             </SubSection>
             <SubSection title="Issue a token">
-              <CodeBlock code={`curl -X POST http://localhost:8080/sessions/<session_id>/token \\
+              <CodeBlock code={`curl -X POST ${API_BASE}/sessions/<session_id>/token \\
   -H "Authorization: Bearer kliff_<credential>" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -1173,8 +1176,15 @@ RTC_API_SECRET=your-api-secret
     "display_name": "Bob"
   }'`} />
             </SubSection>
+            <SubSection title="Verify an outbound webhook">
+              <CodeBlock code={`# X-Kliff-Signature: sha256=<hmac>
+# Verify: HMAC-SHA256(request_body, endpoint_secret)
+import hmac, hashlib
+sig = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+assert hmac.compare_digest(sig, request.headers["X-Kliff-Signature"])`} />
+            </SubSection>
             <SubSection title="Trigger webhook reconcile">
-              <CodeBlock code={`curl -X POST http://localhost:8080/webhooks/reconcile \\
+              <CodeBlock code={`curl -X POST ${API_BASE}/webhooks/reconcile \\
   -H "Authorization: Bearer <admin_token>"
 # Returns: { "processed": N, "failed": 0, "deadLettered": 0, "total": N }`} />
             </SubSection>

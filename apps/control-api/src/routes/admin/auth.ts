@@ -46,7 +46,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     reply.setCookie(COOKIE_NAME, token, {
       httpOnly: true,
       secure:   isProd,
-      sameSite: "lax",
+      sameSite: "strict",
       path:     "/",
       maxAge:   COOKIE_MAX_AGE,
     });
