@@ -879,25 +879,38 @@ Route::post('/webhooks/kliff', [KliffWebhookController::class, 'handle'])
 
           <Section title="7. Flutter side — call your Laravel API">
             <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
-              The Flutter client only talks to <em>your</em> Laravel backend — never to Kliff RTC directly.
+              The Flutter client only talks to <em>your</em> Laravel backend — never to Kliff RTC directly. Use <code style={{ fontFamily: "var(--font-mono)" }}>KliffTokenClient</code> which wraps the two HTTP calls for you.
             </p>
-            <CodeBlock lang="dart" code={`// Flutter: start a call (host)
-final res = await http.post(
-  Uri.parse('https://your-laravel-api.com/api/calls/start'),
-  headers: {'Authorization': 'Bearer \$userToken', 'Content-Type': 'application/json'},
-  body: jsonEncode({'room_id': 'room-123', 'room_type': 'group_call'}),
-);
-final data = jsonDecode(res.body) as Map<String, dynamic>;
+            <CodeBlock lang="dart" code={`import 'package:kliff_rtc/kliff_rtc.dart';
 
-// Connect directly to the Kliff RTC media server
+// KliffTokenClient calls your Laravel backend (which calls Kliff RTC)
+final client = KliffTokenClient(
+  baseUrl: 'https://your-laravel-api.com',
+  appCredential: 'kliff_live_YOUR_CREDENTIAL',
+);
+
+// Creates session + issues host token in one call
+final bundle = await client.createSession(
+  externalRoomId: 'room-123',
+  roomType: KliffRoomType.groupCall,
+  hostUserId: currentUser.id,
+  identity: currentUser.id,
+  role: KliffRole.host,
+  displayName: currentUser.name,
+);
+
+// Join room using the token bundle
 final engine = KliffRtcEngine();
-await engine.joinRoom(KliffRoomConfig(
-  serverUrl: data['server_url'] as String,
-  token:     data['token']      as String,
-  roomId:    'room-123',
-  identity:  currentUserId,
-  role:      KliffClientRole.broadcaster,
-));`} />
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,          // contains serverUrl + token + sessionId
+  identity: currentUser.id,
+  displayName: currentUser.name,
+  role: KliffRole.host,
+  roomType: KliffRoomType.groupCall,
+));
+
+// Render local video
+KliffVideoView(participant: room.localParticipant, mirror: true)`} />
           </Section>
         </div>
       )}
@@ -937,9 +950,9 @@ RTC_API_SECRET=devsecretchanegme32charsmin00000
 
           <Section title="Step 2 — Configure the media server to send webhooks">
             <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
-              Add a <code style={{ fontFamily: "var(--font-mono)" }}>webhook</code> block to your media server config file (<code style={{ fontFamily: "var(--font-mono)" }}>rtc-server.dev.yaml</code>):
+              Add a <code style={{ fontFamily: "var(--font-mono)" }}>webhook</code> block to your media server config file (<code style={{ fontFamily: "var(--font-mono)" }}>rtc-server.dev.yaml</code> for dev, <code style={{ fontFamily: "var(--font-mono)" }}>rtc-server.prod.yaml</code> for production):
             </p>
-            <CodeBlock lang="yaml" code={`# infrastructure/livekit/rtc-server.dev.yaml
+            <CodeBlock lang="yaml" code={`# infrastructure/rtc/rtc-server.dev.yaml
 webhook:
   urls:
     - http://control-api:8080/webhooks/rtc   # container-to-container inside docker network
@@ -1033,71 +1046,114 @@ RTC_API_SECRET=your-api-secret
       {/* ── Postman tab ── */}
       {activeTab === "postman" && (
         <div>
-          <Section title="Import into Postman">
+          <div className="alert alert-info" style={{ marginBottom: 24 }}>
+            <Download size={15} style={{ flexShrink: 0 }} />
+            <span>
+              Two options: <strong style={{ color: "var(--text)" }}>Postman collection</strong> (pre-built, with auto-save scripts and collection variables) or the raw <strong style={{ color: "var(--text)" }}>OpenAPI spec</strong> for any HTTP client.
+            </span>
+          </div>
+
+          <Section title="Option A — Native Postman collection (recommended)">
             <p style={{ margin: "0 0 16px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
-              The API exposes an OpenAPI 3.0 spec. Import it directly into Postman, Insomnia, Bruno, or any HTTP client.
+              The collection covers every endpoint, auto-saves <code style={{ fontFamily: "var(--font-mono)" }}>session_id</code> and <code style={{ fontFamily: "var(--font-mono)" }}>admin_token</code> from responses, and includes pre-configured collection variables.
             </p>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 24 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 20 }}>
               <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="panel-header"><h2>Postman — URL import</h2></div>
+                <div className="panel-header"><h2>Import steps</h2></div>
                 <div className="panel-body">
-                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: "var(--text-muted)", lineHeight: 2 }}>
+                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: "var(--text-muted)", lineHeight: 2.1 }}>
+                    <li>Download <code style={{ fontFamily: "var(--font-mono)" }}>kliff-rtc.postman_collection.json</code></li>
                     <li>Open Postman → <strong style={{ color: "var(--text)" }}>Import</strong></li>
-                    <li>Choose <strong style={{ color: "var(--text)" }}>Link</strong></li>
-                    <li>Paste the URL below</li>
-                    <li>Click <strong style={{ color: "var(--text)" }}>Continue → Import</strong></li>
+                    <li>Drag the file in and click <strong style={{ color: "var(--text)" }}>Import</strong></li>
+                    <li>Open <strong style={{ color: "var(--text)" }}>Kliff RTC — Control API</strong> → Edit → Variables</li>
+                    <li>Set <code style={{ fontFamily: "var(--font-mono)" }}>base_url</code> and <code style={{ fontFamily: "var(--font-mono)" }}>app_credential</code></li>
+                    <li>Run <strong style={{ color: "var(--text)" }}>Admin Auth → Login</strong> first (saves token)</li>
+                    <li>Run <strong style={{ color: "var(--text)" }}>Sessions → Create session</strong> (saves session_id)</li>
                   </ol>
-                  <div style={{ marginTop: 12 }}>
-                    <CodeBlock code="http://localhost:8080/docs/json" />
-                  </div>
                 </div>
               </div>
               <div className="panel" style={{ marginBottom: 0 }}>
-                <div className="panel-header"><h2>File import</h2></div>
-                <div className="panel-body">
-                  <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, color: "var(--text-muted)", lineHeight: 2 }}>
-                    <li>Download the spec file using the button above</li>
-                    <li>Open Postman → <strong style={{ color: "var(--text)" }}>Import</strong></li>
-                    <li>Drag the <code style={{ fontFamily: "var(--font-mono)" }}>.json</code> file in</li>
-                    <li>Click <strong style={{ color: "var(--text)" }}>Import</strong></li>
-                  </ol>
-                  <div style={{ marginTop: 12 }}>
-                    <a href="http://localhost:8080/docs/json" download="kliff-rtc-openapi.json" className="btn btn-primary btn-sm">
-                      <Download size={13} /> Download kliff-rtc-openapi.json
-                    </a>
-                  </div>
+                <div className="panel-header"><h2>Collection variables</h2></div>
+                <div className="panel-body" style={{ paddingTop: 8 }}>
+                  <table>
+                    <thead><tr><th>Variable</th><th>Auto-set?</th><th>Description</th></tr></thead>
+                    <tbody>
+                      {[
+                        ["base_url",       "—",    "API host (default: localhost:8080)"],
+                        ["app_credential", "—",    "Your kliff_live_… credential"],
+                        ["admin_token",    "✓ Login", "Admin JWT from /admin/auth/login"],
+                        ["session_id",     "✓ Create session", "Session ID for token requests"],
+                        ["room_name",      "✓ Create session", "Room name for room operations"],
+                      ].map(([k, auto, desc]) => (
+                        <tr key={k}>
+                          <td className="mono" style={{ color: "var(--accent)", fontSize: 12 }}>{`{{${k}}}`}</td>
+                          <td style={{ color: auto === "—" ? "var(--text-dim)" : "var(--green)", fontSize: 12 }}>{auto}</td>
+                          <td style={{ color: "var(--text-muted)", fontSize: 12 }}>{desc}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>
+
+            <SubSection title="Endpoints covered">
+              <div className="panel">
+                <table>
+                  <thead><tr><th>Folder</th><th>Requests</th></tr></thead>
+                  <tbody>
+                    {[
+                      ["Health",                   "GET /health"],
+                      ["Sessions",                 "Create session, Create (idempotent), Issue token (host / viewer / co_host)"],
+                      ["Admin — Auth",             "Login (saves admin_token), Me"],
+                      ["Admin — Applications",     "List, Create"],
+                      ["Admin — Rooms",            "List active, Get room, List participants, Remove participant, End room"],
+                      ["Admin — Stats & Analytics","Dashboard stats, Usage summary, Analytics"],
+                      ["Admin — Media Nodes",      "List nodes"],
+                      ["Admin — Egress",           "List jobs, Start recording"],
+                      ["Admin — Audit Log",        "List audit events"],
+                      ["Admin — Webhooks",         "List configs, Create webhook"],
+                      ["Internal",                 "POST /webhooks/reconcile"],
+                      ["Test Room",                "Generate test token"],
+                    ].map(([folder, reqs]) => (
+                      <tr key={folder}>
+                        <td style={{ fontWeight: 600, fontSize: 12.5 }}>{folder}</td>
+                        <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{reqs}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </SubSection>
           </Section>
 
-          <Section title="Postman environment variables">
-            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)" }}>
-              Set these in a Postman environment after importing:
+          <Section title="Option B — OpenAPI spec (Insomnia / Bruno / Swagger)">
+            <p style={{ margin: "0 0 16px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Import the live OpenAPI 3.0 spec directly into any HTTP client.
             </p>
-            <div className="panel">
-              <table>
-                <thead><tr><th>Variable</th><th>Value</th></tr></thead>
-                <tbody>
-                  {[
-                    ["base_url",    "http://localhost:8080/api/v1"],
-                    ["credential",  "kliff_<your_app_credential>"],
-                    ["app_id",      "<your_app_uuid_from_admin>"],
-                    ["session_id",  "(filled after Create Session call)"],
-                  ].map(([k, v]) => (
-                    <tr key={k}>
-                      <td className="mono" style={{ color: "var(--accent)" }}>{`{{${k}}}`}</td>
-                      <td style={{ color: "var(--text-muted)", fontSize: 12.5 }}>{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+              <div className="panel" style={{ marginBottom: 0 }}>
+                <div className="panel-header"><h2>URL import (live)</h2></div>
+                <div className="panel-body">
+                  <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--text-muted)" }}>Import → Link → paste URL:</p>
+                  <CodeBlock code="http://localhost:8080/docs/json" />
+                </div>
+              </div>
+              <div className="panel" style={{ marginBottom: 0 }}>
+                <div className="panel-header"><h2>File download</h2></div>
+                <div className="panel-body">
+                  <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--text-muted)" }}>Download then drag into Postman/Insomnia:</p>
+                  <a href="http://localhost:8080/docs/json" download="kliff-rtc-openapi.json" className="btn btn-primary btn-sm">
+                    <Download size={13} /> Download OpenAPI spec
+                  </a>
+                </div>
+              </div>
             </div>
           </Section>
 
           <Section title="Quick test with curl">
             <SubSection title="Create a session">
-              <CodeBlock code={`curl -X POST http://localhost:8080/api/v1/sessions \\
+              <CodeBlock code={`curl -X POST http://localhost:8080/sessions \\
   -H "Authorization: Bearer kliff_<credential>" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -1108,7 +1164,7 @@ RTC_API_SECRET=your-api-secret
   }'`} />
             </SubSection>
             <SubSection title="Issue a token">
-              <CodeBlock code={`curl -X POST http://localhost:8080/api/v1/sessions/<session_id>/token \\
+              <CodeBlock code={`curl -X POST http://localhost:8080/sessions/<session_id>/token \\
   -H "Authorization: Bearer kliff_<credential>" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -1116,6 +1172,11 @@ RTC_API_SECRET=your-api-secret
     "role": "guest",
     "display_name": "Bob"
   }'`} />
+            </SubSection>
+            <SubSection title="Trigger webhook reconcile">
+              <CodeBlock code={`curl -X POST http://localhost:8080/webhooks/reconcile \\
+  -H "Authorization: Bearer <admin_token>"
+# Returns: { "processed": N, "failed": 0, "deadLettered": 0, "total": N }`} />
             </SubSection>
           </Section>
         </div>

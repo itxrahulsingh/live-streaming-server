@@ -59,7 +59,7 @@ services:
       LIVEKIT_KEYS: "${RTC_API_KEY:?Set RTC_API_KEY}: ${RTC_API_SECRET:?Set RTC_API_SECRET}"
       LIVEKIT_REDIS_PASSWORD: ${REDIS_PASSWORD}
     volumes:
-      - ../../infrastructure/livekit/livekit.prod.yaml:/etc/livekit/livekit.yaml:ro
+      - ../../infrastructure/rtc/rtc-server.prod.yaml:/etc/livekit/livekit.yaml:ro
     restart: unless-stopped
 
   livekit-egress:

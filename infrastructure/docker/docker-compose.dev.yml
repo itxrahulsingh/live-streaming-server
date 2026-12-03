@@ -50,7 +50,7 @@ services:
       # UDP media — wide range for RTC packets
       - "50000-50200:50000-50200/udp"
     volumes:
-      - ../../infrastructure/livekit/livekit.dev.yaml:/etc/livekit/livekit.yaml:ro
+      - ../../infrastructure/rtc/rtc-server.dev.yaml:/etc/livekit/livekit.yaml:ro
     depends_on:
       redis:
         condition: service_healthy

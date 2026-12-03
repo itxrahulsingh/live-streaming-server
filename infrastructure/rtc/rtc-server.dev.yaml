@@ -1,8 +1,7 @@
 # Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
-# Local development LiveKit config — not for production use.
-# Secrets are injected via LiveKit's environment variable support:
-#   LIVEKIT_KEYS env var overrides the keys block.
-#   See: https://docs.livekit.io/home/self-hosting/deployment/#environment-variables
+# Local development RTC media server config — not for production use.
+# Secrets are injected via environment variables:
+#   RTC_API_KEY / RTC_API_SECRET are passed as LIVEKIT_KEYS by docker-compose.
 
 port: 7880
 log_level: info
@@ -14,7 +13,7 @@ rtc:
   use_external_ip: false
 
 # Redis address — matches the redis service name in docker-compose.dev.yml.
-# Password injected via LIVEKIT_REDIS_PASSWORD env var (LiveKit supports this).
+# Password injected via LIVEKIT_REDIS_PASSWORD env var.
 redis:
   address: redis:6379
 
