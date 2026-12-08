@@ -90,7 +90,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl,
     redisUrl: env.REDIS_URL,
     // Support both RTC_* (new canonical) and LIVEKIT_* (legacy) env var names.
-    livekitUrl: requireInProduction(env, "RTC_SERVER_URL", nodeEnv) || env["LIVEKIT_URL"] || "wss://rtc.example.com",
+    livekitUrl: requireInProduction(env, "RTC_EXTERNAL_URL", nodeEnv) || env["LIVEKIT_URL"] || "wss://rtc.example.com",
     livekitApiUrl: requireInProduction(env, "RTC_API_URL", nodeEnv) || env["LIVEKIT_API_URL"] || "https://rtc.example.com",
     livekitApiKey: env["RTC_API_KEY"] || requireInProduction(env, "LIVEKIT_API_KEY", nodeEnv),
     livekitApiSecret: env["RTC_API_SECRET"] || requireInProduction(env, "LIVEKIT_API_SECRET", nodeEnv),

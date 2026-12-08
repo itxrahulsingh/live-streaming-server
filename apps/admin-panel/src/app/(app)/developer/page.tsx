@@ -138,24 +138,64 @@ room.connect(serverUrl, token)`,
   {
     platform: "React / Web",
     icon: <Globe size={18} />,
-    pkg: "@kliff/rtc-react",
-    install: "npm install @kliff/rtc-react @kliff/rtc-client",
-    snippet: `import { KliffRoom, VideoConference } from '@kliff/rtc-react';
+    pkg: "@kliff/rtc-client",
+    install: "npm install @kliff/rtc-client livekit-client",
+    snippet: `import { useKliffRoom, useKliffRoomState } from '@kliff/rtc-client/react';
 
-<KliffRoom serverUrl={serverUrl} token={token} connect>
-  <VideoConference />
-</KliffRoom>`,
+function LiveRoom({ token, serverUrl }) {
+  const { connect, disconnect, setCameraEnabled,
+          setMicrophoneEnabled, startScreenShare } = useKliffRoom();
+  const state = useKliffRoomState();
+
+  useEffect(() => {
+    connect({ token, server_url: serverUrl, session_id });
+    return () => { disconnect(); };
+  }, [token]);
+
+  return (
+    <div>
+      <p>Status: {state.connectionState}</p>
+      {state.participants.map(p => <ParticipantTile key={p.identity} participant={p} />)}
+      <button onClick={() => setCameraEnabled(!state.localParticipant?.cameraEnabled)}>
+        Toggle camera
+      </button>
+      <button onClick={() => setMicrophoneEnabled(!state.localParticipant?.microphoneEnabled)}>
+        Toggle mic
+      </button>
+    </div>
+  );
+}`,
     color: "#3b82f6",
   },
   {
     platform: "JavaScript / Vanilla",
     icon: <Globe size={18} />,
     pkg: "@kliff/rtc-client",
-    install: "npm install @kliff/rtc-client",
-    snippet: `import { Room } from '@kliff/rtc-client';
+    install: "npm install @kliff/rtc-client livekit-client",
+    snippet: `import { KliffRoom } from '@kliff/rtc-client';
 
-const room = new Room();
-await room.connect(serverUrl, token);`,
+const room = new KliffRoom();
+
+room.on('connected', () => console.log('connected'));
+room.on('participantJoined', p => console.log(p.identity, 'joined'));
+room.on('participantLeft', p => console.log(p.identity, 'left'));
+room.on('trackPublished', (identity, kind) => {
+  const p = room.state.participants.find(x => x.identity === identity);
+  if (kind === 'camera' && p?.tracks.camera) {
+    videoEl.srcObject = new MediaStream([p.tracks.camera]);
+  }
+});
+
+await room.connect({ token, server_url: serverUrl, session_id }, {
+  camera: true,
+  microphone: true,
+});
+
+// Controls
+await room.setCameraEnabled(false);
+await room.setMicrophoneEnabled(false);
+await room.startScreenShare();
+await room.disconnect();`,
     color: "#f7df1e",
   },
   {
@@ -178,8 +218,129 @@ const ROLES_TABLE = [
   { role: "viewer",    publish: "—", subscribe: "✓", admin: "—", note: "Audience / watch only" },
 ];
 
+const POSTMAN_COLLECTION = (baseUrl: string, appId: string) => JSON.stringify({
+  info: { name: "Kliff RTC — Control API", schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json" },
+  variable: [
+    { key: "base_url",       value: baseUrl,  type: "string" },
+    { key: "app_id",         value: appId,    type: "string" },
+    { key: "app_credential", value: "kliff_YOUR_CREDENTIAL", type: "string" },
+    { key: "admin_token",    value: "",       type: "string" },
+    { key: "session_id",     value: "",       type: "string" },
+    { key: "room_name",      value: "",       type: "string" },
+  ],
+  item: [
+    {
+      name: "Health",
+      item: [{ name: "Health check", request: { method: "GET", url: "{{base_url}}/health" } }],
+    },
+    {
+      name: "Sessions",
+      item: [
+        {
+          name: "Create session",
+          event: [{ listen: "test", script: { exec: ["const r = pm.response.json(); pm.collectionVariables.set('session_id', r.session_id); pm.collectionVariables.set('room_name', r.room_name);"] } }],
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ app_id: "{{app_id}}", external_room_id: "test-room-1", room_type: "group_call", host_user_id: "user-001", max_participants: 50, idempotency_key: "test-room-1-001" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions",
+          },
+        },
+        {
+          name: "Issue token — host",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ user_id: "user-001", role: "host", display_name: "Alice" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/token",
+          },
+        },
+        {
+          name: "Issue token — guest",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ user_id: "user-002", role: "guest", display_name: "Bob" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/token",
+          },
+        },
+        {
+          name: "Issue token — viewer",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ user_id: "viewer-001", role: "viewer", display_name: "Charlie" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/token",
+          },
+        },
+      ],
+    },
+    {
+      name: "Admin — Auth",
+      item: [
+        {
+          name: "Login (saves admin_token)",
+          event: [{ listen: "test", script: { exec: ["const r = pm.response.json(); if (r.token) pm.collectionVariables.set('admin_token', r.token);"] } }],
+          request: {
+            method: "POST",
+            header: [{ key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ email: "admin@example.com", password: "your_password" }, null, 2) },
+            url: "{{base_url}}/api/v1/admin/auth/login",
+          },
+        },
+        {
+          name: "Me",
+          request: {
+            method: "GET",
+            header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }],
+            url: "{{base_url}}/api/v1/admin/auth/me",
+          },
+        },
+      ],
+    },
+    {
+      name: "Admin — Applications",
+      item: [
+        { name: "List apps", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/applications" } },
+        {
+          name: "Create app",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ name: "My App", description: "Test app" }, null, 2) },
+            url: "{{base_url}}/api/v1/admin/applications",
+          },
+        },
+      ],
+    },
+    {
+      name: "Admin — Rooms",
+      item: [
+        { name: "List active rooms", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/rooms" } },
+        { name: "List participants", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/rooms/{{room_name}}/participants" } },
+        { name: "End room", request: { method: "DELETE", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/rooms/{{room_name}}" } },
+      ],
+    },
+    {
+      name: "Admin — Stats",
+      item: [
+        { name: "Dashboard stats", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/stats/dashboard" } },
+        { name: "Usage summary", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/stats/usage" } },
+      ],
+    },
+    {
+      name: "Webhooks",
+      item: [
+        { name: "Queue status", request: { method: "GET", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/webhooks/queue-status" } },
+        { name: "Manual reconcile", request: { method: "POST", header: [{ key: "Authorization", value: "Bearer {{admin_token}}" }], url: "{{base_url}}/api/v1/admin/webhooks/reconcile" } },
+      ],
+    },
+  ],
+}, null, 2);
+
 export default function DeveloperPage() {
-  const [activeTab, setActiveTab] = useState<"guide" | "sdks" | "laravel" | "webhooks" | "postman">("guide");
+  const [activeTab, setActiveTab] = useState<"guide" | "sdks" | "scenarios" | "laravel" | "webhooks" | "postman">("guide");
+  const [postmanCopied, setPostmanCopied] = useState(false);
 
   return (
     <div className="page">
@@ -210,11 +371,12 @@ export default function DeveloperPage() {
       {/* Tabs */}
       <div style={{ display: "flex", gap: 4, marginBottom: 28, borderBottom: "1px solid var(--border)", paddingBottom: 0 }}>
         {([
-          { id: "guide",    label: "Integration guide", icon: <Code2 size={14} /> },
-          { id: "sdks",     label: "SDKs & packages",   icon: <Layers size={14} /> },
-          { id: "laravel",  label: "Laravel / PHP",      icon: <Layers size={14} /> },
-          { id: "webhooks", label: "Webhooks",           icon: <Globe size={14} /> },
-          { id: "postman",  label: "Postman / testing",  icon: <Download size={14} /> },
+          { id: "guide",     label: "Integration guide",  icon: <Code2 size={14} /> },
+          { id: "sdks",      label: "SDKs & packages",    icon: <Layers size={14} /> },
+          { id: "scenarios", label: "Streaming scenarios", icon: <Globe size={14} /> },
+          { id: "laravel",   label: "Laravel / PHP",       icon: <Layers size={14} /> },
+          { id: "webhooks",  label: "Webhooks",            icon: <Globe size={14} /> },
+          { id: "postman",   label: "Postman / testing",   icon: <Download size={14} /> },
         ] as const).map(tab => (
           <button
             key={tab.id}
@@ -625,6 +787,465 @@ void dispose() {
 }`} />
             </Section>
           </div>
+
+          {/* Web / React SDK deep-dive */}
+          <div style={{ marginTop: 40 }}>
+            <h2 style={{ margin: "0 0 4px", fontSize: 18, fontWeight: 700 }}>React / Web SDK — full guide</h2>
+            <p style={{ margin: "0 0 24px", fontSize: 13.5, color: "var(--text-muted)" }}>
+              The <code style={{ fontFamily: "var(--font-mono)" }}>@kliff/rtc-client</code> package exports the core <code style={{ fontFamily: "var(--font-mono)" }}>KliffRoom</code> class and React hooks from <code style={{ fontFamily: "var(--font-mono)" }}>@kliff/rtc-client/react</code>. Peer dependency: <code style={{ fontFamily: "var(--font-mono)" }}>livekit-client ≥ 2.0.0</code>.
+            </p>
+
+            <Section title="Installation">
+              <CodeBlock code={`npm install @kliff/rtc-client livekit-client`} />
+            </Section>
+
+            <Section title="Core class — KliffRoom">
+              <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+                Use <code style={{ fontFamily: "var(--font-mono)" }}>KliffRoom</code> in vanilla JS or any non-React framework.
+              </p>
+              <CodeBlock lang="ts" code={`import { KliffRoom } from '@kliff/rtc-client';
+
+const room = new KliffRoom();
+
+// Connect (token bundle comes from your backend)
+await room.connect(
+  { token, server_url: serverUrl, session_id },
+  { camera: true, microphone: true }   // ConnectOptions
+);
+
+// Read current state
+const { connectionState, participants, localParticipant } = room.state;
+// connectionState: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected_error'
+// participants: KliffParticipant[]
+// localParticipant: KliffParticipant | null
+
+// Media controls
+await room.setCameraEnabled(true);
+await room.setMicrophoneEnabled(true);
+await room.startScreenShare();
+await room.stopScreenShare();
+
+// Events
+room.on('connected',          ()        => { /* update UI */ });
+room.on('disconnected',       ()        => { /* navigate away */ });
+room.on('participantJoined',  p         => { /* add tile */ });
+room.on('participantLeft',    p         => { /* remove tile */ });
+room.on('trackPublished',     (id, kind)=> { /* attach track */ });
+room.on('trackUnpublished',   (id, kind)=> { /* detach track */ });
+room.on('activeSpeakersChanged', speakers => { /* highlight */ });
+
+// Disconnect
+await room.disconnect();`} />
+            </Section>
+
+            <Section title="KliffParticipant shape">
+              <CodeBlock lang="ts" code={`interface KliffParticipant {
+  identity:          string;         // unique user ID
+  displayName:       string;
+  role:              KliffRole;      // host | co_host | guest | viewer | moderator
+  isLocal:           boolean;
+  cameraEnabled:     boolean;
+  microphoneEnabled: boolean;
+  isSpeaking:        boolean;
+  tracks: {
+    camera?:      MediaStreamTrack;
+    microphone?:  MediaStreamTrack;
+    screenShare?: MediaStreamTrack;
+  };
+}`} />
+            </Section>
+
+            <Section title="React hooks">
+              <SubSection title="useKliffRoom — connect & control">
+                <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+                  Returns the room instance plus control functions. Wraps a singleton <code style={{ fontFamily: "var(--font-mono)" }}>KliffRoom</code> per React tree.
+                </p>
+                <CodeBlock lang="tsx" code={`import { useKliffRoom } from '@kliff/rtc-client/react';
+
+function Controls() {
+  const {
+    room,
+    connect,          // (bundle: KliffTokenBundle, opts?: ConnectOptions) => Promise<void>
+    disconnect,       // () => Promise<void>
+    setCameraEnabled,     // (enabled: boolean) => Promise<void>
+    setMicrophoneEnabled, // (enabled: boolean) => Promise<void>
+    startScreenShare,     // () => Promise<void>
+    stopScreenShare,      // () => Promise<void>
+  } = useKliffRoom();
+
+  return (
+    <button onClick={() => connect({ token, server_url, session_id }, { camera: true, microphone: true })}>
+      Join
+    </button>
+  );
+}`} />
+              </SubSection>
+
+              <SubSection title="useKliffRoomState — subscribe to room state">
+                <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+                  Subscribes to all state changes and re-renders on every update. Use this to render participants.
+                </p>
+                <CodeBlock lang="tsx" code={`import { useKliffRoom, useKliffRoomState } from '@kliff/rtc-client/react';
+
+function ParticipantGrid() {
+  const { room } = useKliffRoom();
+  const state = useKliffRoomState(room);
+
+  // state.connectionState — current connection phase
+  // state.participants    — all KliffParticipant[] including local
+  // state.localParticipant — KliffParticipant | null
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 240px)', gap: 8 }}>
+      {state.participants.map(p => (
+        <ParticipantTile key={p.identity} participant={p} />
+      ))}
+    </div>
+  );
+}`} />
+              </SubSection>
+
+              <SubSection title="useKliffParticipant — single participant">
+                <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+                  Returns one participant by identity, or <code style={{ fontFamily: "var(--font-mono)" }}>null</code> if not in the room. Re-renders only when that participant's state changes.
+                </p>
+                <CodeBlock lang="tsx" code={`import { useKliffRoom, useKliffParticipant } from '@kliff/rtc-client/react';
+
+function HostTile({ hostId }: { hostId: string }) {
+  const { room } = useKliffRoom();
+  const host = useKliffParticipant(room, hostId);
+
+  if (!host) return <div>Host not yet joined</div>;
+
+  return (
+    <div>
+      <VideoTrack track={host.tracks.camera} />
+      <span>{host.displayName}</span>
+      {!host.microphoneEnabled && <span>🔇</span>}
+    </div>
+  );
+}`} />
+              </SubSection>
+            </Section>
+
+            <Section title="Rendering a video track">
+              <CodeBlock lang="tsx" code={`function VideoTrack({ track, mirror = false }: { track?: MediaStreamTrack; mirror?: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !track) return;
+    el.srcObject = new MediaStream([track]);
+    return () => { el.srcObject = null; };
+  }, [track]);
+
+  return (
+    <video
+      ref={ref}
+      autoPlay playsInline muted
+      style={{ transform: mirror ? 'scaleX(-1)' : undefined, width: '100%', borderRadius: 8 }}
+    />
+  );
+}`} />
+            </Section>
+
+            <Section title="Complete minimal example">
+              <CodeBlock lang="tsx" code={`'use client';
+import { useEffect } from 'react';
+import { useKliffRoom, useKliffRoomState } from '@kliff/rtc-client/react';
+
+export default function LiveRoom({ token, serverUrl, sessionId }: {
+  token: string; serverUrl: string; sessionId: string;
+}) {
+  const { room, connect, disconnect, setCameraEnabled, setMicrophoneEnabled } = useKliffRoom();
+  const state = useKliffRoomState(room);
+
+  useEffect(() => {
+    connect({ token, server_url: serverUrl, session_id: sessionId }, { camera: true, microphone: true });
+    return () => { void disconnect(); };
+  }, [token]);
+
+  if (state.connectionState === 'connecting') return <p>Connecting…</p>;
+  if (state.connectionState !== 'connected')  return <p>Disconnected</p>;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {state.participants.map(p => (
+          <div key={p.identity} style={{ width: 240 }}>
+            <VideoTrack track={p.tracks.camera} mirror={p.isLocal} />
+            <p>{p.displayName} {!p.microphoneEnabled && '🔇'}</p>
+          </div>
+        ))}
+      </div>
+      <button onClick={() => setCameraEnabled(!state.localParticipant?.cameraEnabled)}>Cam</button>
+      <button onClick={() => setMicrophoneEnabled(!state.localParticipant?.microphoneEnabled)}>Mic</button>
+      <button onClick={disconnect}>Leave</button>
+    </div>
+  );
+}`} />
+            </Section>
+          </div>
+        </div>
+      )}
+
+      {/* ── Scenarios tab ── */}
+      {activeTab === "scenarios" && (
+        <div>
+          <div className="alert alert-info" style={{ marginBottom: 24 }}>
+            <Code2 size={15} style={{ flexShrink: 0 }} />
+            <span>Each scenario shows the full flow: backend creates session → issues tokens → client SDK joins. Pick the room type that matches your use case.</span>
+          </div>
+
+          {/* Broadcast */}
+          <Section title="1. Broadcast — one host, many viewers">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              The host publishes video/audio. Viewers subscribe-only. Use <code style={{ fontFamily: "var(--font-mono)" }}>broadcast</code> room type with <code style={{ fontFamily: "var(--font-mono)" }}>host</code> and <code style={{ fontFamily: "var(--font-mono)" }}>viewer</code> roles.
+            </p>
+            <SubSection title="Backend — create session + issue tokens">
+              <CodeBlock code={`// 1. Create session (host's backend)
+POST /api/v1/sessions
+{ "app_id": "...", "external_room_id": "stream-456", "room_type": "broadcast", "host_user_id": "streamer-1" }
+→ { "session_id": "019xxx", "room_name": "broadcast-aBcD" }
+
+// 2. Host token
+POST /api/v1/sessions/019xxx/token
+{ "user_id": "streamer-1", "role": "host", "display_name": "Alice" }
+→ { "token": "eyJ...", "server_url": "wss://..." }
+
+// 3. Viewer token (one per viewer)
+POST /api/v1/sessions/019xxx/token
+{ "user_id": "viewer-99", "role": "viewer", "display_name": "Bob" }
+→ { "token": "eyJ...", "server_url": "wss://..." }`} />
+            </SubSection>
+            <SubSection title="Flutter — host goes live">
+              <CodeBlock lang="dart" code={`final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,                        // serverUrl + token from backend
+  identity: 'streamer-1',
+  role: KliffRole.host,
+  roomType: KliffRoomType.broadcast,
+  startWithCamera: true,
+  startWithMic: true,
+));
+// Render full-screen local preview
+KliffVideoView(participant: room.localParticipant, mirror: true, fit: KliffVideoFit.cover)`} />
+            </SubSection>
+            <SubSection title="Flutter — viewer watches">
+              <CodeBlock lang="dart" code={`final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: viewerBundle,
+  identity: 'viewer-99',
+  role: KliffRole.viewer,               // subscribe-only, no camera/mic
+  roomType: KliffRoomType.broadcast,
+));
+// Wait for host track
+room.events.listen((event) {
+  if (event is KliffParticipantJoined && event.participant.identity == 'streamer-1') {
+    setState(() => hostParticipant = event.participant);
+  }
+});
+// Render host stream
+KliffVideoView(participant: hostParticipant, fit: KliffVideoFit.cover)`} />
+            </SubSection>
+            <SubSection title="React — viewer watches">
+              <CodeBlock lang="tsx" code={`const { room, connect } = useKliffRoom();
+const state = useKliffRoomState(room);
+const host = state.participants.find(p => p.role === 'host');
+
+useEffect(() => {
+  connect({ token: viewerToken, server_url: serverUrl, session_id });
+}, []);
+
+return host
+  ? <VideoTrack track={host.tracks.camera} />
+  : <p>Waiting for host…</p>;`} />
+            </SubSection>
+          </Section>
+
+          {/* 1-to-1 */}
+          <Section title="2. One-to-one — private video/voice call">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Two participants, both publish and subscribe. Room type: <code style={{ fontFamily: "var(--font-mono)" }}>one_to_one</code>. Caller = host, callee = guest.
+            </p>
+            <SubSection title="Backend">
+              <CodeBlock code={`POST /api/v1/sessions
+{ "room_type": "one_to_one", "host_user_id": "caller-1", "max_participants": 2, ... }
+
+// Caller token
+POST /api/v1/sessions/019xxx/token
+{ "user_id": "caller-1", "role": "host" }
+
+// Callee token (send via push notification or signaling)
+POST /api/v1/sessions/019xxx/token
+{ "user_id": "callee-2", "role": "guest" }`} />
+            </SubSection>
+            <SubSection title="Flutter">
+              <CodeBlock lang="dart" code={`// Both caller and callee use the same join logic, different roles
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: userId,
+  role: isCallee ? KliffRole.guest : KliffRole.host,
+  roomType: KliffRoomType.oneToOne,
+  startWithCamera: true,
+  startWithMic: true,
+));
+
+// Layout: two side-by-side tiles
+Row(children: [
+  Expanded(child: KliffVideoView(participant: room.localParticipant, mirror: true)),
+  Expanded(child: KliffVideoView(participant: remoteParticipant)),
+])`} />
+            </SubSection>
+            <SubSection title="React">
+              <CodeBlock lang="tsx" code={`const { room, connect } = useKliffRoom();
+const state = useKliffRoomState(room);
+const remote = state.participants.find(p => !p.isLocal);
+
+return (
+  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+    {state.localParticipant && <VideoTrack track={state.localParticipant.tracks.camera} mirror />}
+    {remote && <VideoTrack track={remote.tracks.camera} />}
+  </div>
+);`} />
+            </SubSection>
+          </Section>
+
+          {/* Group call */}
+          <Section title="3. Group call — multi-party video">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              All participants publish and subscribe. Room type: <code style={{ fontFamily: "var(--font-mono)" }}>group_call</code>. Use a grid layout that adapts to N tiles.
+            </p>
+            <SubSection title="Backend">
+              <CodeBlock code={`POST /api/v1/sessions
+{ "room_type": "group_call", "max_participants": 50, ... }
+
+// Issue host token for organiser
+POST /api/v1/sessions/019xxx/token  { "role": "host" }
+
+// Issue guest token for each attendee as they join
+POST /api/v1/sessions/019xxx/token  { "user_id": "user-N", "role": "guest" }`} />
+            </SubSection>
+            <SubSection title="Flutter">
+              <CodeBlock lang="dart" code={`final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: userId,
+  role: isHost ? KliffRole.host : KliffRole.guest,
+  roomType: KliffRoomType.groupCall,
+  startWithCamera: true,
+  startWithMic: true,
+));
+
+// Auto-fill grid
+Wrap(
+  children: participants.map((p) => SizedBox(
+    width: 160, height: 120,
+    child: KliffVideoView(participant: p, mirror: p == room.localParticipant),
+  )).toList(),
+)`} />
+            </SubSection>
+            <SubSection title="React">
+              <CodeBlock lang="tsx" code={`const state = useKliffRoomState(room);
+
+return (
+  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, 200px)', gap: 8 }}>
+    {state.participants.map(p => (
+      <div key={p.identity}>
+        <VideoTrack track={p.tracks.camera} mirror={p.isLocal} />
+        <p>{p.displayName} {p.isSpeaking && '🔊'}</p>
+      </div>
+    ))}
+  </div>
+);`} />
+            </SubSection>
+          </Section>
+
+          {/* Voice room */}
+          <Section title="4. Voice room — audio only">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              No video — microphone publish only. Use an avatar list UI with active-speaker highlighting. Room type: <code style={{ fontFamily: "var(--font-mono)" }}>voice_room</code>.
+            </p>
+            <SubSection title="Backend">
+              <CodeBlock code={`POST /api/v1/sessions
+{ "room_type": "voice_room", "max_participants": 200, ... }
+
+// Speakers get host/guest (can publish mic)
+// Listeners get viewer role (subscribe-only)`} />
+            </SubSection>
+            <SubSection title="Flutter">
+              <CodeBlock lang="dart" code={`final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: userId,
+  role: isSpeaker ? KliffRole.guest : KliffRole.viewer,
+  roomType: KliffRoomType.voiceRoom,
+  startWithCamera: false,    // no video
+  startWithMic: isSpeaker,
+));
+
+// Avatar list with speaking indicator
+ListView.builder(
+  itemCount: participants.length,
+  itemBuilder: (ctx, i) {
+    final p = participants[i];
+    return ListTile(
+      leading: CircleAvatar(child: Text(p.displayName[0])),
+      title: Text(p.displayName),
+      trailing: p.isSpeaking
+        ? const Icon(Icons.graphic_eq, color: Colors.green)
+        : p.microphoneEnabled ? const Icon(Icons.mic) : const Icon(Icons.mic_off),
+    );
+  },
+)`} />
+            </SubSection>
+          </Section>
+
+          {/* PK Battle */}
+          <Section title="5. PK battle — dual stream face-off">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Two streamers compete side-by-side. Host = streamer A, co_host = streamer B, viewers watch. Room type: <code style={{ fontFamily: "var(--font-mono)" }}>pk_battle</code>.
+            </p>
+            <SubSection title="Backend">
+              <CodeBlock code={`POST /api/v1/sessions
+{ "room_type": "pk_battle", "host_user_id": "streamer-a", ... }
+
+// Streamer A
+POST /api/v1/sessions/019xxx/token  { "user_id": "streamer-a", "role": "host" }
+
+// Streamer B (the challenger)
+POST /api/v1/sessions/019xxx/token  { "user_id": "streamer-b", "role": "co_host" }
+
+// Each viewer
+POST /api/v1/sessions/019xxx/token  { "user_id": "viewer-N", "role": "viewer" }`} />
+            </SubSection>
+            <SubSection title="Flutter — PK layout">
+              <CodeBlock lang="dart" code={`// PK streamers join same as broadcast host
+final room = await engine.joinRoom(KliffRoomConfig(
+  bundle: bundle,
+  identity: userId,
+  role: isChallenger ? KliffRole.coHost : KliffRole.host,
+  roomType: KliffRoomType.pkBattle,
+  startWithCamera: true,
+  startWithMic: true,
+));
+
+// Viewers see side-by-side layout
+Row(children: [
+  Expanded(child: KliffVideoView(participant: hostParticipant)),
+  Container(width: 2, color: Colors.white),
+  Expanded(child: KliffVideoView(participant: coHostParticipant)),
+])`} />
+            </SubSection>
+            <SubSection title="React — PK viewer layout">
+              <CodeBlock lang="tsx" code={`const state = useKliffRoomState(room);
+const host    = state.participants.find(p => p.role === 'host');
+const coHost  = state.participants.find(p => p.role === 'co_host');
+
+return (
+  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+    {host   && <VideoTrack track={host.tracks.camera} />}
+    {coHost && <VideoTrack track={coHost.tracks.camera} />}
+  </div>
+);`} />
+            </SubSection>
+          </Section>
         </div>
       )}
 
@@ -1060,6 +1681,34 @@ RTC_API_SECRET=your-api-secret
             <p style={{ margin: "0 0 16px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
               The collection covers every endpoint, auto-saves <code style={{ fontFamily: "var(--font-mono)" }}>session_id</code> and <code style={{ fontFamily: "var(--font-mono)" }}>admin_token</code> from responses, and includes pre-configured collection variables.
             </p>
+            <div style={{ marginBottom: 20, display: "flex", gap: 10, alignItems: "center" }}>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  const json = POSTMAN_COLLECTION(API_BASE, "YOUR-APP-ID");
+                  const blob = new Blob([json], { type: "application/json" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "kliff-rtc.postman_collection.json";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                <Download size={13} /> Download Postman collection
+              </button>
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  void navigator.clipboard.writeText(POSTMAN_COLLECTION(API_BASE, "YOUR-APP-ID"));
+                  setPostmanCopied(true);
+                  setTimeout(() => setPostmanCopied(false), 2000);
+                }}
+              >
+                {postmanCopied ? <Check size={13} /> : <Copy size={13} />}
+                {postmanCopied ? "Copied!" : "Copy JSON (paste into Postman)"}
+              </button>
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 20 }}>
               <div className="panel" style={{ marginBottom: 0 }}>
                 <div className="panel-header"><h2>Import steps</h2></div>

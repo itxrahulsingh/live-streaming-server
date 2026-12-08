@@ -41,7 +41,8 @@ services:
     volumes:
       - redisdata:/data
     networks:
-      - internal
+      internal:
+        ipv4_address: 172.19.0.10
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
@@ -147,11 +148,9 @@ services:
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
       GCS_BUCKET: ${GCS_BUCKET:-}
       GCS_CREDENTIALS: ${GCS_CREDENTIALS:-}
-    # Exposed only on loopback — Nginx/Caddy terminates TLS and proxies here.
-    ports:
-      - "127.0.0.1:8080:8080"
     networks:
-      - internal
+      internal:
+        ipv4_address: 172.19.0.5
     depends_on:
       postgres:
         condition: service_healthy
@@ -196,6 +195,9 @@ networks:
   internal:
     driver: bridge
     internal: true
+    ipam:
+      config:
+        - subnet: 172.19.0.0/16
 
 volumes:
   pgdata:

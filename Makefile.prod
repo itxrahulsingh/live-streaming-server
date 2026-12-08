@@ -1,0 +1,36 @@
+COMPOSE = docker compose \
+  -f infrastructure/docker/docker-compose.prod.yml \
+  -f infrastructure/docker/docker-compose.override.yml \
+  --env-file .env.prod
+
+up:
+	$(COMPOSE) up -d
+
+down:
+	$(COMPOSE) down
+
+restart:
+	$(COMPOSE) restart
+
+ps:
+	$(COMPOSE) ps
+
+logs:
+	$(COMPOSE) logs -f --tail=100
+
+build:
+	docker build -t local/rtc-control-api:prod -f apps/control-api/Dockerfile apps/control-api/
+	docker build -t local/rtc-admin-panel:prod -f apps/admin-panel/Dockerfile apps/admin-panel/
+
+health:
+	@curl -sf http://127.0.0.1:8080/health/live  && echo "control-api: alive"
+	@curl -sf http://127.0.0.1:8080/health/ready && echo "control-api: ready"
+	@curl -sf http://127.0.0.1:3000/ -o /dev/null && echo "admin-panel: up"
+
+seed-admin:
+	@read -p "Email [admin@servernhost.com]: " EMAIL; \
+	read -sp "Password: " PASS; echo; \
+	SQL=$$(node scripts/seed-admin.mjs "$${EMAIL:-admin@servernhost.com}" "$$PASS"); \
+	echo "$$SQL" | docker exec -i kliff-postgres psql -U kliff_rtc -d kliff_rtc
+
+.PHONY: up down restart ps logs build health seed-admin

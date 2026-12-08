@@ -60,9 +60,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // Only client-facing routes are included; admin and internal routes are hidden.
   await app.register(swagger, {
     transformObject(documentObject) {
-      const doc = documentObject as Record<string, unknown>;
-      const spec = ("openapiObject" in doc ? doc["openapiObject"] : doc["swaggerObject"]) as Record<string, unknown>;
-      const paths = spec?.["paths"] as Record<string, unknown> | undefined;
+      const inner = "openapiObject" in documentObject ? documentObject.openapiObject : documentObject.swaggerObject;
+      const paths = (inner as Record<string, unknown>)?.["paths"] as Record<string, unknown> | undefined;
       if (paths) {
         for (const url of Object.keys(paths)) {
           if (url.startsWith("/admin") || url.startsWith("/internal") || url.startsWith("/webhooks")) {
@@ -70,7 +69,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           }
         }
       }
-      return spec;
+      return inner;
     },
     openapi: {
       openapi: "3.0.3",
