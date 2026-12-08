@@ -6,11 +6,13 @@ const { Pool } = pg;
 export function createPool(databaseUrl: string): pg.Pool {
   const pool = new Pool({
     connectionString: databaseUrl,
-    max: 20,
+    max: 40,
+    min: 4,                         // valid at runtime; @types/pg omits it
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
+    connectionTimeoutMillis: 3_000,
+    allowExitOnIdle: false,
     application_name: "kliff-rtc-control-api",
-  });
+  } as pg.PoolConfig & { min: number });
 
   // Set a per-query statement timeout on every new connection so a runaway
   // query can never hold a pool slot indefinitely.

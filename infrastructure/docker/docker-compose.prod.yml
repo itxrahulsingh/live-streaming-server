@@ -95,6 +95,22 @@ services:
         max-size: "20m"
         max-file: "3"
 
+  srs:
+    image: ossrs/srs:latest
+    container_name: kliff-srs
+    network_mode: host
+    # RTMP in from LiveKit egress, HLS out served on :8080 (proxied by nginx at /hls/)
+    command: ["./objs/srs", "-c", "/etc/srs/srs.conf"]
+    volumes:
+      - ../../infrastructure/srs/srs.conf:/etc/srs/srs.conf:ro
+      - srshls:/usr/local/srs/objs/nginx/html
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
   coturn:
     image: coturn/coturn:latest
     container_name: kliff-coturn
@@ -136,6 +152,7 @@ services:
       TURN_HOST: ${TURN_HOST:?Set TURN_HOST}
       TURN_PORT: ${TURN_PORT:-3478}
       TURNS_PORT: ${TURNS_PORT:-443}
+      HLS_BASE_URL: ${HLS_BASE_URL:-https://stream.servernhost.com/hls}
       CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS}
       TRUST_PROXY: ${TRUST_PROXY:-true}
       # Recording storage — set STORAGE_TYPE=s3 or gcs for production
@@ -191,6 +208,28 @@ services:
         max-size: "20m"
         max-file: "3"
 
+  web-demo:
+    image: ${REGISTRY:-ghcr.io/kliff-technologies}/rtc-web-demo:${IMAGE_TAG:-latest}
+    container_name: kliff-web-demo
+    environment:
+      NODE_ENV: production
+      # Server-side only — never reaches the browser
+      CONTROL_API_URL: http://control-api:8080
+      KLIFF_APP_KEY: ${DEMO_APP_KEY:?Set DEMO_APP_KEY}
+      KLIFF_APP_SECRET: ${DEMO_APP_SECRET:?Set DEMO_APP_SECRET}
+      KLIFF_APP_ID: ${DEMO_APP_ID:?Set DEMO_APP_ID}
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      control-api:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   internal:
     driver: bridge
@@ -203,3 +242,4 @@ volumes:
   pgdata:
   redisdata:
   egressrecordings:
+  srshls:

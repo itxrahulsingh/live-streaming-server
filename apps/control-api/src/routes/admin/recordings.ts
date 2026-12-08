@@ -3,12 +3,9 @@
 
 import { S3Client, GetObjectCommand, DeleteObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { loadConfig } from "../../config.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 function s3Client(config: ReturnType<typeof loadConfig>): S3Client | null {
   if (config.storage.type !== "s3") return null;
@@ -23,7 +20,6 @@ function s3Client(config: ReturnType<typeof loadConfig>): S3Client | null {
 export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
   const config = loadConfig();
 
-  // ── List recordings (completed egress jobs with file output) ─────────────────
   app.get("/recordings", {
     preHandler: requireAdmin,
     schema: {
@@ -79,7 +75,6 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  // ── Get single recording ──────────────────────────────────────────────────────
   app.get("/recordings/:egressId", {
     preHandler: requireAdmin,
     schema: {
@@ -104,7 +99,6 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
     return result.rows[0];
   });
 
-  // ── Generate a signed download URL (S3 only; GCS presigned needs oauth) ──────
   app.post("/recordings/:egressId/download-url", {
     preHandler: requireAdmin,
     schema: {
@@ -112,8 +106,7 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
       body: {
         type: "object",
         properties: {
-          expires_in: { type: "integer", minimum: 60, maximum: 86400, default: 3600,
-            description: "Link lifetime in seconds (60–86400). Default 1 hour." },
+          expires_in: { type: "integer", minimum: 60, maximum: 86400, default: 3600 },
         },
       },
     },
@@ -125,7 +118,7 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(503).send({ error: { code: "NO_STORAGE", message: "No storage backend configured" } });
     }
     if (config.storage.type === "gcs") {
-      return reply.code(501).send({ error: { code: "NOT_SUPPORTED", message: "Signed URLs for GCS require service-account delegation — use the GCS console or implement ADC signing" } });
+      return reply.code(501).send({ error: { code: "NOT_SUPPORTED", message: "Signed URLs for GCS require service-account delegation" } });
     }
 
     const result = await app.db.query(
@@ -140,11 +133,11 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
     const job = result.rows[0] as { output_url: string | null; status: string };
 
     if (job.status !== "complete") {
-      return reply.code(409).send({ error: { code: "NOT_COMPLETE", message: `Recording status is '${job.status}' — download only available for complete recordings` } });
+      return reply.code(409).send({ error: { code: "NOT_COMPLETE", message: `Recording status is '${job.status}'` } });
     }
 
     if (!job.output_url) {
-      return reply.code(409).send({ error: { code: "NO_URL", message: "Recording has no output URL — it may have been stored locally" } });
+      return reply.code(409).send({ error: { code: "NO_URL", message: "Recording has no output URL" } });
     }
 
     const client = s3Client(config);
@@ -152,20 +145,14 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(503).send({ error: { code: "STORAGE_ERROR", message: "Failed to initialise storage client" } });
     }
 
-    // Extract S3 key from the full output URL.
-    // output_url is typically the full S3 URL: https://bucket.s3.region.amazonaws.com/key
-    // or s3://bucket/key — parse the key portion.
     const storage = config.storage as Extract<typeof config.storage, { type: "s3" }>;
     let key = job.output_url;
     try {
       const url = new URL(job.output_url);
-      // Strip leading slash from pathname; handle virtual-hosted and path-style.
-      key = url.pathname.replace(/^\/[^/]+\//, "").replace(/^\//, "");
-      if (!key) key = url.pathname.slice(1); // path-style: /bucket/key
-    } catch { /* not a URL — treat as a plain key */ }
+      key = url.pathname.replace(/^\/[^/]+\//, "").replace(/^\//, "") || url.pathname.slice(1);
+    } catch { /* treat as plain key */ }
 
     try {
-      // Verify object exists before issuing a URL.
       await client.send(new HeadObjectCommand({ Bucket: storage.bucket, Key: key }));
 
       const downloadUrl = await getSignedUrl(
@@ -174,8 +161,11 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
         { expiresIn: expires_in },
       );
 
-      const expiresAt = new Date(Date.now() + expires_in * 1000).toISOString();
-      return reply.send({ download_url: downloadUrl, expires_at: expiresAt, key });
+      return reply.send({
+        download_url: downloadUrl,
+        expires_at: new Date(Date.now() + expires_in * 1000).toISOString(),
+        key,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       request.log.warn({ err, egressId, key }, "failed to generate download URL");
@@ -183,7 +173,6 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  // ── Delete a recording from storage + mark job deleted ───────────────────────
   app.delete("/recordings/:egressId", {
     preHandler: requireAdmin,
     schema: {
@@ -218,12 +207,11 @@ export async function recordingsRoutes(app: FastifyInstance): Promise<void> {
           await client.send(new DeleteObjectCommand({ Bucket: storage.bucket, Key: key }));
           storageDeleted = true;
         } catch (err) {
-          request.log.warn({ err, egressId, key }, "failed to delete from storage — marking deleted in DB anyway");
+          request.log.warn({ err, egressId, key }, "failed to delete from storage");
         }
       }
     }
 
-    // Mark deleted in DB (keep the row for audit purposes).
     await app.db.query(
       `UPDATE egress_jobs SET status = 'deleted', output_url = NULL, updated_at = NOW()
        WHERE egress_id = $1`,

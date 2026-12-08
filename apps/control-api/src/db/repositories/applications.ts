@@ -3,6 +3,7 @@
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Pool } from "pg";
+import { credentialCache } from "../../services/app-cache.js";
 
 const scryptAsync = promisify(scrypt);
 
@@ -55,8 +56,13 @@ export async function verifyCredential(
   if (rawCredential.length < 8) return null;
 
   const prefix = rawCredential.slice(0, 8);
+
+  // Cache hit — skips DB lookup + scrypt on warm requests (60s TTL)
+  const cached = credentialCache.get(prefix);
+  if (cached !== undefined) return cached;
+
   const app = await findByCredentialPrefix(pool, prefix);
-  if (!app) return null;
+  if (!app) { credentialCache.set(prefix, null); return null; }
 
   // Stored format: scrypt:<salt>:<hex-hash>
   const parts = app.credentialHash.split(":");
@@ -69,5 +75,6 @@ export async function verifyCredential(
   if (derived.length !== storedBuf.length) return null;
   if (!timingSafeEqual(derived, storedBuf)) return null;
 
+  credentialCache.set(prefix, app);
   return app;
 }

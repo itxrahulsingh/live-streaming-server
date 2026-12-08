@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, Video, AppWindow, Server, Users,
-  Webhook, ClipboardList, LogOut, Radio, KeyRound, BookOpen, BarChart2, FileVideo, FlaskConical, Activity, Film, Shield,
+  Webhook, ClipboardList, LogOut, Radio, KeyRound, BookOpen, BarChart2, FileVideo, FlaskConical, Activity, Film, Shield, CreditCard, Layers,
 } from "lucide-react";
 import { logout } from "@/lib/auth";
 
@@ -25,6 +25,13 @@ const navSections = [
       { label: "Participants", href: "/participants", icon: Users },
       { label: "Egress",       href: "/egress",      icon: FileVideo },
       { label: "Recordings",   href: "/recordings",  icon: Film },
+    ],
+  },
+  {
+    label: "Billing",
+    items: [
+      { label: "Plans",         href: "/plans",         icon: Layers },
+      { label: "Subscriptions", href: "/subscriptions", icon: CreditCard },
     ],
   },
   {

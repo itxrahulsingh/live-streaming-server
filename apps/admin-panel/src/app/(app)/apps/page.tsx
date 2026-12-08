@@ -5,7 +5,7 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import {
   AppWindow, Plus, ChevronLeft, ChevronRight,
-  AlertCircle, Settings, Activity, Webhook,
+  AlertCircle, Settings, Activity, Webhook, CreditCard,
 } from "lucide-react";
 import { apiGet, apiPost, ApiError } from "@/lib/api"; // apiPost used by revoke
 import { getToken } from "@/lib/auth";
@@ -15,6 +15,9 @@ import Link from "next/link";
 type App = {
   id: string; name: string; credential_prefix: string;
   status: string; created_at: string;
+  plan_name: string | null; plan_display_name: string | null;
+  max_sessions_per_month: number | null; price_usd_month: string | null;
+  sessions_this_month: number; participant_minutes_this_month: number;
 };
 type PagedResponse = { items: App[]; total: number };
 const PAGE_SIZE = 20;
@@ -98,7 +101,7 @@ export default function AppsPage() {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Credential prefix</th>
+                  <th>Plan · Usage</th>
                   <th>Status</th>
                   <th>Created</th>
                   <th></th>
@@ -114,8 +117,37 @@ export default function AppsPage() {
                       >
                         {a.name}
                       </Link>
+                      <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>{a.credential_prefix}…</div>
                     </td>
-                    <td className="mono" style={{ fontSize: 12, color: "var(--text-muted)" }}>{a.credential_prefix}…</td>
+                    <td style={{ minWidth: 160 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                        <span style={{
+                          fontSize: 11, fontWeight: 600, padding: "1px 7px", borderRadius: 999,
+                          background: a.plan_name ? "var(--accent-bg, #ede9fe)" : "var(--muted-bg, #f3f4f6)",
+                          color: a.plan_name ? "var(--accent, #6d28d9)" : "var(--muted)",
+                        }}>
+                          {a.plan_display_name ?? "No plan"}
+                        </span>
+                        {a.price_usd_month && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>${a.price_usd_month}/mo</span>}
+                      </div>
+                      {a.max_sessions_per_month !== null ? (
+                        <div>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-muted)", marginBottom: 2 }}>
+                            <span>{a.sessions_this_month.toLocaleString()} / {a.max_sessions_per_month.toLocaleString()} sessions</span>
+                            <span>{Math.round((a.sessions_this_month / a.max_sessions_per_month) * 100)}%</span>
+                          </div>
+                          <div style={{ height: 4, background: "var(--border)", borderRadius: 2, overflow: "hidden" }}>
+                            <div style={{
+                              height: "100%", borderRadius: 2,
+                              width: `${Math.min(100, Math.round((a.sessions_this_month / a.max_sessions_per_month) * 100))}%`,
+                              background: (a.sessions_this_month / a.max_sessions_per_month) > 0.9 ? "var(--danger, #ef4444)" : "var(--accent, #6d28d9)",
+                            }} />
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{a.sessions_this_month.toLocaleString()} sessions · unlimited</div>
+                      )}
+                    </td>
                     <td>{statusBadge(a.status)}</td>
                     <td style={{ color: "var(--text-muted)", whiteSpace: "nowrap", fontSize: 13 }}>
                       {new Date(a.created_at).toLocaleString()}
@@ -141,6 +173,13 @@ export default function AppsPage() {
                         style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
                       >
                         <Settings size={12} /> Edit
+                      </Link>
+                      <Link
+                        href={`/subscriptions?app=${a.id}`}
+                        className="btn btn-ghost btn-sm"
+                        style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                      >
+                        <CreditCard size={12} /> Plan
                       </Link>
                       {a.status === "active" && (
                         <button

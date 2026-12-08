@@ -177,6 +177,8 @@ services:
     build:
       context: ../../apps/admin-panel
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_CONTROL_API_URL: http://localhost:8080
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_CONTROL_API_URL: http://localhost:8080

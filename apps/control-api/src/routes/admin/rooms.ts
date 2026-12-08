@@ -1,12 +1,9 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { loadConfig } from "../../config.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 export async function roomsRoutes(app: FastifyInstance): Promise<void> {
   const config = loadConfig();
@@ -58,46 +55,30 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
       ),
     ]);
 
-    return {
-      items: rows.rows,
-      total: (count.rows[0] as { total: number }).total,
-    };
+    return { items: rows.rows, total: (count.rows[0] as { total: number }).total };
   });
 
   app.get("/rooms/:sessionId", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["sessionId"],
-        properties: { sessionId: { type: "string" } },
-      },
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string" } } },
     },
   }, async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
-
     const result = await app.db.query(
-      `SELECT s.*, a.name AS app_name
-       FROM sessions s JOIN applications a ON a.id = s.app_id
-       WHERE s.id = $1`,
+      `SELECT s.*, a.name AS app_name FROM sessions s JOIN applications a ON a.id = s.app_id WHERE s.id = $1`,
       [sessionId],
     );
-
     if (result.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
     }
-
     return result.rows[0];
   });
 
   app.post("/rooms/:sessionId/terminate", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["sessionId"],
-        properties: { sessionId: { type: "string" } },
-      },
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string" } } },
     },
   }, async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
@@ -110,7 +91,6 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     );
 
     if ((result.rowCount ?? 0) === 0) {
-      // Session may already be ended or not found — check which.
       const check = await app.db.query("SELECT id FROM sessions WHERE id = $1", [sessionId]);
       if (check.rows.length === 0) {
         return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
@@ -139,16 +119,10 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true });
   });
 
-  // ── Participant management ──────────────────────────────────────────────────
-
   app.get("/rooms/:sessionId/participants", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["sessionId"],
-        properties: { sessionId: { type: "string" } },
-      },
+      params: { type: "object", required: ["sessionId"], properties: { sessionId: { type: "string" } } },
       querystring: {
         type: "object",
         properties: {
@@ -207,38 +181,24 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
           can_subscribe:    p.permission?.canSubscribe ?? true,
           can_publish_data: p.permission?.canPublishData ?? true,
         },
-        audio_level: 0,
-        is_speaking: false,
       }));
 
-      // Filter
       let filtered = mapped;
       if (search) {
         const q = search.toLowerCase();
         filtered = filtered.filter(p =>
-          p.identity.toLowerCase().includes(q) ||
-          (p.name ?? "").toLowerCase().includes(q),
+          p.identity.toLowerCase().includes(q) || (p.name ?? "").toLowerCase().includes(q),
         );
       }
       if (role === "publisher") filtered = filtered.filter(p => p.is_publisher);
       if (role === "viewer")    filtered = filtered.filter(p => !p.is_publisher);
 
-      // Sort: speaking first, then publishers, then by joined_at
-      filtered.sort((a, b) => {
-        if (a.is_speaking !== b.is_speaking) return a.is_speaking ? -1 : 1;
-        if (a.is_publisher !== b.is_publisher) return a.is_publisher ? -1 : 1;
-        return (a.joined_at ?? "").localeCompare(b.joined_at ?? "");
-      });
-
-      const total = filtered.length;
-      const page  = filtered.slice(offset, offset + limit);
-
       return reply.send({
-        participants: page,
-        total,
+        participants: filtered.slice(offset, offset + limit),
+        total:        filtered.length,
         total_in_room: all.length,
-        publishers:    all.filter(p => p.tracks.some(t => !t.muted)).length,
-        viewers:       all.filter(p => !p.tracks.some(t => !t.muted)).length,
+        publishers:   all.filter(p => p.tracks.some(t => !t.muted)).length,
+        viewers:      all.filter(p => !p.tracks.some(t => !t.muted)).length,
         session_status: row.status,
       });
     } catch (err) {
@@ -253,10 +213,7 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
       params: {
         type: "object",
         required: ["sessionId", "identity"],
-        properties: {
-          sessionId: { type: "string" },
-          identity:  { type: "string" },
-        },
+        properties: { sessionId: { type: "string" }, identity: { type: "string" } },
       },
       body: {
         type: "object",
@@ -271,37 +228,26 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const body = (request.body ?? {}) as { muted?: boolean; tracks?: string[] };
     const muted = body.muted ?? true;
 
-    const result = await app.db.query(
-      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
-      [sessionId],
-    );
-    if (result.rows.length === 0) {
-      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
-    }
+    const result = await app.db.query("SELECT rtc_room_name, status FROM sessions WHERE id = $1", [sessionId]);
+    if (result.rows.length === 0) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
 
     const row = result.rows[0] as { rtc_room_name: string; status: string };
-
-    if (row.status === "ended" || row.status === "error") {
-      return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
-    }
-
-    if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
-    }
+    if (row.status === "ended" || row.status === "error") return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
+    if (!config.livekitApiKey || !config.livekitApiSecret) return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
 
     try {
       const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
       const participant = await svc.getParticipant(row.rtc_room_name, identity);
       const targetTracks = body.tracks ?? ["microphone", "camera"];
 
-      const muteOps = participant.tracks
-        .filter(t => {
-          const src = TrackSource[t.source]?.toLowerCase() ?? "";
-          return targetTracks.some(tt => src.includes(tt.replace("_", "")));
-        })
-        .map(t => svc.mutePublishedTrack(row.rtc_room_name, identity, t.sid, muted));
-
-      await Promise.all(muteOps);
+      await Promise.all(
+        participant.tracks
+          .filter(t => {
+            const src = TrackSource[t.source]?.toLowerCase() ?? "";
+            return targetTracks.some(tt => src.includes(tt.replace("_", "")));
+          })
+          .map(t => svc.mutePublishedTrack(row.rtc_room_name, identity, t.sid, muted)),
+      );
     } catch (err) {
       request.log.warn({ err, sessionId, identity }, "failed to mute participant");
       return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to mute participant" } });
@@ -323,32 +269,18 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
       params: {
         type: "object",
         required: ["sessionId", "identity"],
-        properties: {
-          sessionId: { type: "string" },
-          identity:  { type: "string" },
-        },
+        properties: { sessionId: { type: "string" }, identity: { type: "string" } },
       },
     },
   }, async (request, reply) => {
     const { sessionId, identity } = request.params as { sessionId: string; identity: string };
 
-    const result = await app.db.query(
-      "SELECT rtc_room_name, status FROM sessions WHERE id = $1",
-      [sessionId],
-    );
-    if (result.rows.length === 0) {
-      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
-    }
+    const result = await app.db.query("SELECT rtc_room_name, status FROM sessions WHERE id = $1", [sessionId]);
+    if (result.rows.length === 0) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
 
     const row = result.rows[0] as { rtc_room_name: string; status: string };
-
-    if (row.status === "ended" || row.status === "error") {
-      return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
-    }
-
-    if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
-    }
+    if (row.status === "ended" || row.status === "error") return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
+    if (!config.livekitApiKey || !config.livekitApiSecret) return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
 
     try {
       const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
@@ -368,29 +300,19 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true });
   });
 
-  // ── Mid-call role / permission change ────────────────────────────────────────
-  // Changes publish permissions live without disconnecting the participant.
-  // Role is stored in DB (participant_sessions); LiveKit permissions are updated immediately.
   app.post("/rooms/:sessionId/participants/:identity/role", {
     preHandler: requireAdmin,
     schema: {
       params: {
         type: "object",
         required: ["sessionId", "identity"],
-        properties: {
-          sessionId: { type: "string" },
-          identity:  { type: "string" },
-        },
+        properties: { sessionId: { type: "string" }, identity: { type: "string" } },
       },
       body: {
         type: "object",
         required: ["role"],
         properties: {
-          role: {
-            type: "string",
-            enum: ["host", "co_host", "guest", "viewer", "moderator"],
-            description: "New role — determines publish/subscribe/admin permissions",
-          },
+          role: { type: "string", enum: ["host", "co_host", "guest", "viewer", "moderator"] },
         },
       },
     },
@@ -398,24 +320,13 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
     const { sessionId, identity } = request.params as { sessionId: string; identity: string };
     const { role } = request.body as { role: string };
 
-    const result = await app.db.query(
-      "SELECT rtc_room_name, status, app_id FROM sessions WHERE id = $1",
-      [sessionId],
-    );
-    if (!result.rows.length) {
-      return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
-    }
-    const session = result.rows[0] as { rtc_room_name: string; status: string; app_id: string };
+    const result = await app.db.query("SELECT rtc_room_name, status FROM sessions WHERE id = $1", [sessionId]);
+    if (!result.rows.length) return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Session not found" } });
 
-    if (session.status === "ended" || session.status === "error") {
-      return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
-    }
+    const session = result.rows[0] as { rtc_room_name: string; status: string };
+    if (session.status === "ended" || session.status === "error") return reply.code(409).send({ error: { code: "SESSION_ENDED", message: "Session has ended" } });
+    if (!config.livekitApiKey || !config.livekitApiSecret) return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
 
-    if (!config.livekitApiKey || !config.livekitApiSecret) {
-      return reply.code(503).send({ error: { code: "MEDIA_SERVER_UNAVAILABLE", message: "Media server not configured" } });
-    }
-
-    // Build new permission grant for the role.
     const perm = roleToPermission(role);
 
     try {
@@ -426,7 +337,6 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(502).send({ error: { code: "MEDIA_SERVER_ERROR", message: "Failed to update permissions on media server" } });
     }
 
-    // Update role in DB for the open participant_session.
     await app.db.query(
       `UPDATE participant_sessions
        SET role = $1, is_publisher = $2
@@ -445,7 +355,6 @@ export async function roomsRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-// Map a role name to LiveKit ParticipantPermission fields.
 function roleToPermission(role: string): {
   canPublish: boolean; canSubscribe: boolean; canPublishData: boolean; hidden: boolean; recorder: boolean;
 } {
@@ -453,7 +362,6 @@ function roleToPermission(role: string): {
     case "host":
     case "co_host":
     case "guest":
-      return { canPublish: true,  canSubscribe: true,  canPublishData: true,  hidden: false, recorder: false };
     case "moderator":
       return { canPublish: true,  canSubscribe: true,  canPublishData: true,  hidden: false, recorder: false };
     case "viewer":

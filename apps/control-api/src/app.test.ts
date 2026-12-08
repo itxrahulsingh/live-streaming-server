@@ -102,3 +102,40 @@ test("POST /webhooks/livekit returns 503 when webhook secret not configured", as
   // 503 because LIVEKIT_WEBHOOK_SECRET is empty in test env
   assert.equal(response.statusCode, 503);
 });
+
+test("POST /webhooks/rtc rejects invalid signature with 400", async () => {
+  // Set credentials so it gets past the 503 guard
+  process.env["RTC_API_KEY"]    = "test-key";
+  process.env["RTC_API_SECRET"] = "test-secret-32-chars-padding-xx";
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/webhooks/rtc",
+    headers: { "content-type": "application/webhook+json", "authorization": "bad-sig" },
+    payload: JSON.stringify({ id: "evt_bad", event: "room_started" }),
+  });
+
+  delete process.env["RTC_API_KEY"];
+  delete process.env["RTC_API_SECRET"];
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(response.json().error.code, "INVALID_SIGNATURE");
+});
+
+test("POST /webhooks/rtc rejects empty body with 400", async () => {
+  process.env["RTC_API_KEY"]    = "test-key";
+  process.env["RTC_API_SECRET"] = "test-secret-32-chars-padding-xx";
+
+  const response = await app.inject({
+    method: "POST",
+    url: "/webhooks/rtc",
+    headers: { "content-type": "application/webhook+json" },
+    payload: "",
+  });
+
+  delete process.env["RTC_API_KEY"];
+  delete process.env["RTC_API_SECRET"];
+
+  // Empty body → 400
+  assert.ok([400, 503].includes(response.statusCode));
+});

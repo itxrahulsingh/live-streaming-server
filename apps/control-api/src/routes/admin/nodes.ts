@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
 import { createHmac } from "node:crypto";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
+import { requireAdmin } from "./middleware.js";
 
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
 
 export async function nodesAdminRoutes(app: FastifyInstance): Promise<void> {
   // List all nodes with full health state

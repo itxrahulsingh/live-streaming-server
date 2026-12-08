@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-const BASE = process.env.NEXT_PUBLIC_CONTROL_API_URL ?? "http://localhost:8080";
+const BASE = process.env.NEXT_PUBLIC_CONTROL_API_URL || "http://localhost:8080";
 
 export class ApiError extends Error {
   constructor(

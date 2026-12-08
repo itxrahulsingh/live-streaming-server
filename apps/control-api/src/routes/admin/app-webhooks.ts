@@ -2,25 +2,19 @@
 // Admin CRUD for per-app outbound webhook endpoints.
 
 import { randomBytes } from "node:crypto";
-import type { FastifyInstance, FastifyRequest } from "fastify";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import type { FastifyInstance } from "fastify";
+import { requireAdmin } from "./middleware.js";
 
 type EndpointBody = {
-  url:         string;
+  url:          string;
   description?: string;
-  events?:     string[];  // null/omit = all events
-  status?:     "active" | "disabled";
+  events?:      string[];
+  status?:      "active" | "disabled";
 };
 
 export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
-  // List endpoints for an app
   app.get("/apps/:appId/webhooks", { preHandler: requireAdmin }, async (request, reply) => {
     const { appId } = request.params as { appId: string };
-
-    // Verify app exists
     const appRow = await app.db.query("SELECT id FROM applications WHERE id = $1", [appId]);
     if (!appRow.rows.length) return reply.code(404).send({ error: "app_not_found" });
 
@@ -36,7 +30,6 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     return { endpoints: rows.rows };
   });
 
-  // Create endpoint
   app.post("/apps/:appId/webhooks", {
     preHandler: requireAdmin,
     schema: {
@@ -58,7 +51,6 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     const appRow = await app.db.query("SELECT id FROM applications WHERE id = $1", [appId]);
     if (!appRow.rows.length) return reply.code(404).send({ error: "app_not_found" });
 
-    // Generate a random signing secret for this endpoint.
     const secret = randomBytes(32).toString("hex");
 
     const result = await app.db.query(
@@ -68,27 +60,22 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
       [appId, body.url, secret, body.description ?? null, body.events ?? null, body.status ?? "active"],
     );
 
-    // Return the secret once — not stored in plaintext after this in future (hashed).
     return reply.code(201).send({ ...result.rows[0], secret });
   });
 
-  // Get single endpoint
   app.get("/apps/:appId/webhooks/:endpointId", { preHandler: requireAdmin }, async (request, reply) => {
     const { appId, endpointId } = request.params as { appId: string; endpointId: string };
-
     const row = await app.db.query(
       `SELECT id, url, description, events, status,
               last_success_at, last_failure_at, last_error, consecutive_failures,
               created_at, updated_at
-       FROM app_webhook_endpoints
-       WHERE id = $1 AND app_id = $2`,
+       FROM app_webhook_endpoints WHERE id = $1 AND app_id = $2`,
       [endpointId, appId],
     );
     if (!row.rows.length) return reply.code(404).send({ error: "endpoint_not_found" });
     return row.rows[0];
   });
 
-  // Update endpoint (url, description, events, status)
   app.put("/apps/:appId/webhooks/:endpointId", {
     preHandler: requireAdmin,
     schema: {
@@ -122,7 +109,7 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     if (body.status !== undefined)      { setParts.push(`status = $${idx++}`);      vals.push(body.status); }
 
     if (!setParts.length) return reply.code(400).send({ error: "no_fields_to_update" });
-    setParts.push(`updated_at = NOW()`);
+    setParts.push("updated_at = NOW()");
 
     vals.push(endpointId);
     const result = await app.db.query(
@@ -134,16 +121,13 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     return result.rows[0];
   });
 
-  // Rotate signing secret
   app.post("/apps/:appId/webhooks/:endpointId/rotate-secret", { preHandler: requireAdmin }, async (request, reply) => {
     const { appId, endpointId } = request.params as { appId: string; endpointId: string };
-
     const existing = await app.db.query(
       "SELECT id FROM app_webhook_endpoints WHERE id = $1 AND app_id = $2",
       [endpointId, appId],
     );
     if (!existing.rows.length) return reply.code(404).send({ error: "endpoint_not_found" });
-
     const secret = randomBytes(32).toString("hex");
     await app.db.query(
       "UPDATE app_webhook_endpoints SET secret = $1, updated_at = NOW() WHERE id = $2",
@@ -152,10 +136,8 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     return { secret };
   });
 
-  // Delete endpoint
   app.delete("/apps/:appId/webhooks/:endpointId", { preHandler: requireAdmin }, async (request, reply) => {
     const { appId, endpointId } = request.params as { appId: string; endpointId: string };
-
     const result = await app.db.query(
       "DELETE FROM app_webhook_endpoints WHERE id = $1 AND app_id = $2 RETURNING id",
       [endpointId, appId],
@@ -164,7 +146,6 @@ export async function appWebhookRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send();
   });
 
-  // List recent deliveries for an endpoint
   app.get("/apps/:appId/webhooks/:endpointId/deliveries", { preHandler: requireAdmin }, async (request, reply) => {
     const { appId, endpointId } = request.params as { appId: string; endpointId: string };
     const { limit = 50 } = request.query as { limit?: number };

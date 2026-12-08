@@ -1,24 +1,18 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 // Admin-only test helpers — create a session + token without needing an app credential.
-// These endpoints are authenticated with the admin JWT (same as all other /admin routes).
-// Never expose session creation without auth — only admin users can call this.
 
 import { randomBytes } from "node:crypto";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
 import { createSession, type RoomType } from "../../db/repositories/sessions.js";
 import { loadConfig } from "../../config.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 const PUBLISH_ROLES = new Set(["host", "co_host", "guest", "moderator"]);
 
 export async function testRoutes(app: FastifyInstance): Promise<void> {
   const config = loadConfig();
 
-  // Create a test session without an app credential (admin only)
   app.post("/test-session", {
     preHandler: requireAdmin,
     schema: {
@@ -41,14 +35,11 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
       host_user_id: string; max_participants?: number;
     };
 
-    // Check app exists
     const appRow = await app.db.query("SELECT id FROM applications WHERE id = $1", [body.app_id]);
     if (appRow.rows.length === 0) {
       return reply.code(404).send({ error: { code: "NOT_FOUND", message: "Application not found" } });
     }
 
-    // Test lab: always reuse the latest session for the same room ID, reactivating if ended.
-    // This lets multiple tabs share a Room ID even after everyone left.
     const existing = await app.db.query(
       `SELECT id, rtc_room_name FROM sessions
        WHERE app_id = $1 AND external_room_id = $2
@@ -57,12 +48,10 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
     );
     if (existing.rows.length > 0) {
       const row = existing.rows[0] as { id: string; rtc_room_name: string };
-      // Reactivate so tokens can be issued again
       await app.db.query(
         `UPDATE sessions SET status = 'active', ended_at = NULL, updated_at = NOW() WHERE id = $1`,
         [row.id],
       );
-      // Re-create the media room (no-op if already exists)
       if (config.livekitApiKey && config.livekitApiSecret) {
         try {
           const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
@@ -74,16 +63,15 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
 
     const rtcRoomName = `${body.room_type}-${randomBytes(8).toString("hex")}`;
     const session = await createSession(app.db, {
-      appId:           body.app_id,
-      externalRoomId:  body.external_room_id,
-      roomType:        body.room_type as RoomType,
+      appId:          body.app_id,
+      externalRoomId: body.external_room_id,
+      roomType:       body.room_type as RoomType,
       rtcRoomName,
-      hostUserId:      body.host_user_id,
+      hostUserId:     body.host_user_id,
       ...(body.max_participants !== undefined && { maxParticipants: body.max_participants }),
-      idempotencyKey:  randomBytes(8).toString("hex"),
+      idempotencyKey: randomBytes(8).toString("hex"),
     });
 
-    // Pre-create the media room
     if (config.livekitApiKey && config.livekitApiSecret) {
       try {
         const svc = new RoomServiceClient(config.livekitApiUrl, config.livekitApiKey, config.livekitApiSecret);
@@ -101,7 +89,6 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ session_id: session.id, room_name: session.rtcRoomName });
   });
 
-  // Issue a media token for a test participant (admin only)
   app.post("/test-token", {
     preHandler: requireAdmin,
     schema: {
@@ -149,17 +136,16 @@ export async function testRoutes(app: FastifyInstance): Promise<void> {
     });
 
     at.addGrant({
-      roomJoin:         true,
-      room:             session.rtc_room_name,
+      roomJoin:       true,
+      room:           session.rtc_room_name,
       canPublish,
-      canSubscribe:     true,
-      canPublishData:   canPublish,
-      hidden:           false,
-      recorder:         false,
+      canSubscribe:   true,
+      canPublishData: canPublish,
+      hidden:         false,
+      recorder:       false,
     });
 
     const token = await at.toJwt();
-
     const serverUrl = process.env["RTC_EXTERNAL_URL"] ?? process.env["LIVEKIT_EXTERNAL_URL"] ?? config.livekitUrl;
 
     return reply.send({ token, server_url: serverUrl, identity, role, can_publish: canPublish });

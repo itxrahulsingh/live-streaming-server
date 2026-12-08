@@ -43,14 +43,17 @@ export async function recordParticipantJoin(
 export async function recordParticipantLeave(
   db: Pool,
   opts: { sessionId: string; identity: string },
-): Promise<void> {
-  await db.query(
+): Promise<{ durationSecs: number } | null> {
+  const result = await db.query<{ duration_secs: number }>(
     `UPDATE participant_sessions
      SET left_at = NOW(),
          duration_secs = EXTRACT(EPOCH FROM (NOW() - joined_at))::INTEGER
-     WHERE session_id = $1 AND identity = $2 AND left_at IS NULL`,
+     WHERE session_id = $1 AND identity = $2 AND left_at IS NULL
+     RETURNING duration_secs`,
     [opts.sessionId, opts.identity],
   );
+  const row = result.rows[0];
+  return row ? { durationSecs: row.duration_secs } : null;
 }
 
 export async function getAppUsage(

@@ -1,13 +1,10 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
 import { randomBytes } from "node:crypto";
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { hashCredential } from "../../db/repositories/applications.js";
 import { getAppFeatures, setAppFeatures, DEFAULT_FEATURES, type AppFeatures } from "../../db/repositories/features.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 export async function appsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/apps", {
@@ -24,11 +21,22 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
   }, async (request) => {
     const { limit = 20, offset = 0 } = request.query as { limit?: number; offset?: number };
 
+    const ym = new Date().toISOString().slice(0, 7);
     const [rows, count] = await Promise.all([
       app.db.query(
-        `SELECT id, name, credential_prefix, status, created_at, updated_at
-         FROM applications ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
-        [limit, offset],
+        `SELECT a.id, a.name, a.credential_prefix, a.status, a.created_at, a.updated_at,
+                p.name            AS plan_name,
+                p.display_name    AS plan_display_name,
+                p.max_sessions_per_month,
+                p.price_usd_month,
+                COALESCE(u.sessions_count, 0)      AS sessions_this_month,
+                COALESCE(u.participant_minutes, 0)  AS participant_minutes_this_month
+         FROM applications a
+         LEFT JOIN app_subscriptions sub ON sub.app_id = a.id AND sub.status IN ('active','trial')
+         LEFT JOIN subscription_plans p  ON p.id = sub.plan_id
+         LEFT JOIN usage_monthly u       ON u.app_id = a.id AND u.year_month = $3
+         ORDER BY a.created_at DESC LIMIT $1 OFFSET $2`,
+        [limit, offset, ym],
       ),
       app.db.query("SELECT COUNT(*)::int AS total FROM applications"),
     ]);
@@ -122,15 +130,10 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     return { ...app_.rows[0], stats: sessions.rows[0], features };
   });
 
-  // Paginated sessions for one app with filters
   app.get("/apps/:id/sessions", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string" } },
-      },
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       querystring: {
         type: "object",
         properties: {
@@ -157,7 +160,6 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     if (status)    { params.push(status);    filters.push(`s.status = $${params.length}`); }
     if (room_type) { params.push(room_type); filters.push(`s.room_type = $${params.length}`); }
     const where = filters.join(" AND ");
-
     const countParams = params.slice(2);
     const countFilters = filters.map((f, i) => f.replace(/\$\d+/, `$${i + 1}`));
 
@@ -166,8 +168,7 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
         `SELECT s.id, s.external_room_id, s.room_type, s.rtc_room_name,
                 s.status, s.host_user_id, s.max_participants,
                 s.started_at, s.ended_at, s.created_at, s.updated_at
-         FROM sessions s
-         WHERE ${where}
+         FROM sessions s WHERE ${where}
          ORDER BY s.created_at DESC LIMIT $1 OFFSET $2`,
         params,
       ),
@@ -180,15 +181,10 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     return { items: rows.rows, total: (count.rows[0] as { total: number }).total };
   });
 
-  // Full analytics for one app
   app.get("/apps/:id/analytics", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string" } },
-      },
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       querystring: {
         type: "object",
         properties: {
@@ -257,7 +253,6 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  // GET features for an app
   app.get("/apps/:id/features", {
     preHandler: requireAdmin,
     schema: { params: { type: "object", required: ["id"], properties: { id: { type: "string" } } } },
@@ -268,7 +263,6 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
     return features;
   });
 
-  // PATCH features — partial update, unmentioned flags keep their current value
   app.patch("/apps/:id/features", {
     preHandler: requireAdmin,
     schema: {
@@ -283,6 +277,11 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
           token_ttl_max:        { type: "integer", minimum: 60, maximum: 86400 },
           webhooks_enabled:     { type: "boolean" },
           screen_share_enabled: { type: "boolean" },
+          recording_enabled:    { type: "boolean" },
+          hls_enabled:          { type: "boolean" },
+          auto_record:          { type: "boolean" },
+          max_sessions_per_day: { type: ["integer","null"], minimum: 1 },
+          max_minutes_per_month:{ type: ["integer","null"], minimum: 1 },
         },
       },
     },
@@ -306,11 +305,7 @@ export async function appsRoutes(app: FastifyInstance): Promise<void> {
   app.post("/apps/:id/revoke", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string" } },
-      },
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
     },
   }, async (request, reply) => {
     const { id } = request.params as { id: string };

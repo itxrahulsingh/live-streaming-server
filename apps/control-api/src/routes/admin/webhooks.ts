@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { reconcileWebhookEvents } from "../../services/webhook-processor.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
-  // List webhook events (with optional processed/pending/failed filter)
   app.get("/webhooks", {
     preHandler: requireAdmin,
     schema: {
@@ -30,13 +26,9 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
     const conditions: string[] = ["1=1"];
     const params: (number | boolean)[] = [limit, offset];
 
-    if (failed === true) {
-      conditions.push("failed_at IS NOT NULL");
-    } else if (processed === true) {
-      conditions.push("processed_at IS NOT NULL");
-    } else if (processed === false) {
-      conditions.push("processed_at IS NULL AND failed_at IS NULL");
-    }
+    if (failed === true)        conditions.push("failed_at IS NOT NULL");
+    else if (processed === true) conditions.push("processed_at IS NOT NULL");
+    else if (processed === false) conditions.push("processed_at IS NULL AND failed_at IS NULL");
 
     const where = conditions.join(" AND ");
 
@@ -47,10 +39,7 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
          ORDER BY created_at DESC LIMIT $1 OFFSET $2`,
         params,
       ),
-      app.db.query(
-        `SELECT COUNT(*)::int AS total FROM webhook_events WHERE ${where}`,
-        [],
-      ),
+      app.db.query(`SELECT COUNT(*)::int AS total FROM webhook_events WHERE ${where}`, []),
     ]);
 
     return {
@@ -59,7 +48,6 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  // Queue health summary — counts by state
   app.get("/webhooks/queue-status", { preHandler: requireAdmin }, async () => {
     const result = await app.db.query(`
       SELECT
@@ -75,7 +63,6 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
     return result.rows[0];
   });
 
-  // Re-queue a dead-lettered event (reset retry_count and failed_at)
   app.post("/webhooks/:id/requeue", { preHandler: requireAdmin }, async (request, reply) => {
     const { id } = request.params as { id: string };
     const result = await app.db.query(
@@ -91,9 +78,7 @@ export async function webhooksRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true };
   });
 
-  // Manual reconcile trigger
   app.post("/webhooks/reconcile", { preHandler: requireAdmin }, async (request) => {
-    const counts = await reconcileWebhookEvents(request.server.db, request.log);
-    return counts;
+    return reconcileWebhookEvents(request.server.db, request.log);
   });
 }

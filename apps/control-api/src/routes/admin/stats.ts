@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import type { FastifyInstance } from "fastify";
+import { requireAdmin } from "./middleware.js";
 
 export async function statsRoutes(app: FastifyInstance): Promise<void> {
   app.get("/stats", { preHandler: requireAdmin }, async () => {
@@ -19,11 +16,11 @@ export async function statsRoutes(app: FastifyInstance): Promise<void> {
     ]);
 
     return {
-      active_sessions:   (active.rows[0] as { n: number }).n,
-      sessions_today:    (today.rows[0]  as { n: number }).n,
-      active_apps:       (apps.rows[0]   as { n: number }).n,
-      pending_webhooks:  (webhooks.rows[0] as { n: number }).n,
-      sessions_by_type:  byType.rows,
+      active_sessions:    (active.rows[0] as { n: number }).n,
+      sessions_today:     (today.rows[0]  as { n: number }).n,
+      active_apps:        (apps.rows[0]   as { n: number }).n,
+      pending_webhooks:   (webhooks.rows[0] as { n: number }).n,
+      sessions_by_type:   byType.rows,
       sessions_by_status: byStatus.rows,
     };
   });

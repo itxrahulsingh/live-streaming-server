@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
 import type { Pool } from "pg";
+import { EgressClient } from "livekit-server-sdk";
 import { recordParticipantJoin, recordParticipantLeave } from "../db/repositories/usage.js";
 import { dispatchOutboundEvent } from "./outbound-webhook.js";
 
@@ -32,12 +33,40 @@ export async function processWebhookEvent(
   switch (eventType) {
     case "room_started": {
       if (!roomName) break;
-      await db.query(
+      const roomStartedRow = await db.query(
         `UPDATE sessions SET status = 'active', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
-         WHERE rtc_room_name = $1 AND status NOT IN ('ended','error')`,
+         WHERE rtc_room_name = $1 AND status NOT IN ('ended','error')
+         RETURNING id, app_id, room_type, metadata`,
         [roomName],
       );
       void dispatchForRoom(db, eventType, roomName, event, log);
+      // Auto-trigger cloud recording for broadcast sessions that have auto_record set
+      if (roomStartedRow.rows.length > 0) {
+        const sess = roomStartedRow.rows[0] as { id: string; app_id: string; room_type: string; metadata: Record<string, unknown> | null };
+        // Roll up session count into monthly usage
+        const ym = new Date().toISOString().slice(0, 7);
+        void db.query(
+          `INSERT INTO usage_monthly (app_id, year_month, sessions_count)
+           VALUES ($1, $2, 1)
+           ON CONFLICT (app_id, year_month)
+           DO UPDATE SET sessions_count = usage_monthly.sessions_count + 1, updated_at = NOW()`,
+          [sess.app_id, ym],
+        );
+        const autoRecord = sess.metadata?.["auto_record"] === true;
+        if (autoRecord && sess.room_type === "broadcast") {
+          // Feature gate: only record if the app has egress_enabled
+          const featRow = await db.query<{ features: { egress_enabled?: boolean } }>(
+            `SELECT features FROM applications WHERE id = $1`,
+            [sess.app_id],
+          );
+          const egressEnabled = featRow.rows[0]?.features?.egress_enabled === true;
+          if (egressEnabled) {
+            void triggerAutoRecording(db, sess.id, sess.app_id, roomName, log);
+          } else {
+            log.warn({ sessionId: sess.id, appId: sess.app_id }, "auto-record skipped: egress_enabled not set for app");
+          }
+        }
+      }
       break;
     }
 
@@ -95,7 +124,7 @@ export async function processWebhookEvent(
       );
       if (sessionRow.rows.length > 0) {
         const { id: sessionId, app_id: appId } = sessionRow.rows[0] as { id: string; app_id: string };
-        await recordParticipantLeave(db, { sessionId, identity: identity ?? "unknown" });
+        const usageRow = await recordParticipantLeave(db, { sessionId, identity: identity ?? "unknown" });
         await db.query(
           `INSERT INTO audit_events (actor_type, actor_id, action, resource_type, resource_id)
            VALUES ('participant', $1, 'participant.leave', 'session', $2)`,
@@ -103,6 +132,22 @@ export async function processWebhookEvent(
         );
         void dispatchOutboundEvent(db, appId, eventType, roomName, sessionId,
           { identity, participant }, log);
+        // Billing hook: emit usage event and roll up into monthly counters
+        if (usageRow?.durationSecs != null) {
+          const billableMinutes = Math.ceil(usageRow.durationSecs / 60);
+          void dispatchOutboundEvent(db, appId, "usage.participant_minute", roomName, sessionId,
+            { identity, duration_secs: usageRow.durationSecs, billable_minutes: billableMinutes }, log);
+          // Upsert monthly usage rollup
+          const ym = new Date().toISOString().slice(0, 7); // "2026-12"
+          void db.query(
+            `INSERT INTO usage_monthly (app_id, year_month, participant_minutes)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (app_id, year_month)
+             DO UPDATE SET participant_minutes = usage_monthly.participant_minutes + $3,
+                           updated_at = NOW()`,
+            [appId, ym, billableMinutes],
+          );
+        }
       }
       break;
     }
@@ -192,6 +237,41 @@ async function dispatchForRoom(
       { room: event["room"] }, log);
   } catch (err) {
     log.error({ err, eventType, roomName }, "dispatchForRoom error");
+  }
+}
+
+// Auto-start a composite recording for broadcast sessions that have auto_record=true in metadata.
+async function triggerAutoRecording(
+  db: Pool,
+  sessionId: string,
+  appId: string,
+  roomName: string,
+  log: Logger,
+): Promise<void> {
+  const lkUrl = process.env["LIVEKIT_URL"] ?? "";
+  const lkKey = process.env["LIVEKIT_API_KEY"] ?? "";
+  const lkSecret = process.env["LIVEKIT_API_SECRET"] ?? "";
+  const s3Bucket = process.env["RECORDING_S3_BUCKET"] ?? "";
+  if (!lkUrl || !lkKey || !lkSecret || !s3Bucket) {
+    log.warn({ sessionId }, "auto-record skipped: missing LIVEKIT or S3 config");
+    return;
+  }
+  try {
+    const egress = new EgressClient(lkUrl, lkKey, lkSecret);
+    const info = await egress.startRoomCompositeEgress(roomName, {
+      filepath: `recordings/${sessionId}/{time}.mp4`,
+      output: { case: "s3" as const, value: { bucket: s3Bucket } },
+    } as import("@livekit/protocol").EncodedFileOutput);
+    const egressId = info.egressId;
+    await db.query(
+      `INSERT INTO egress_jobs (session_id, app_id, egress_id, type, status, created_at, updated_at)
+       VALUES ($1, $2, $3, 'recording', 'starting', NOW(), NOW())
+       ON CONFLICT (egress_id) DO NOTHING`,
+      [sessionId, appId, egressId],
+    );
+    log.info({ sessionId, egressId }, "auto-recording started");
+  } catch (err) {
+    log.error({ err, sessionId, roomName }, "auto-recording trigger failed");
   }
 }
 

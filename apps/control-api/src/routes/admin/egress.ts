@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import {
   EgressClient,
   EncodedFileOutput,
@@ -13,11 +13,9 @@ import {
   type TrackCompositeOptions,
 } from "livekit-server-sdk";
 import { loadConfig, type StorageConfig } from "../../config.js";
+import { requireAdmin } from "./middleware.js";
 import { getAppFeatures } from "../../db/repositories/features.js";
 
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
 
 function egressClient(config: ReturnType<typeof loadConfig>): EgressClient {
   return new EgressClient(config.livekitApiUrl, config.livekitApiKey!, config.livekitApiSecret!);

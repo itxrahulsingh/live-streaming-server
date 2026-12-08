@@ -93,14 +93,22 @@ function RecordingDrawer({
       </DetailSection>
 
       {dlUrl && (
-        <DetailSection title="Download link">
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <DetailSection title="Playback">
+          <video
+            src={dlUrl}
+            controls
+            style={{
+              width: "100%", borderRadius: 8, background: "#000",
+              maxHeight: 320, display: "block", marginBottom: 10,
+            }}
+          />
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
             <a href={dlUrl} target="_blank" rel="noopener noreferrer"
                className="btn btn-primary" style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
               <Download size={14} /> Download file
             </a>
             <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-              Expires {fmt(dlExpires)}
+              Link expires {fmt(dlExpires)}
             </span>
           </div>
         </DetailSection>

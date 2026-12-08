@@ -273,6 +273,49 @@ const POSTMAN_COLLECTION = (baseUrl: string, appId: string) => JSON.stringify({
             url: "{{base_url}}/api/v1/sessions/{{session_id}}/token",
           },
         },
+        {
+          name: "Refresh token",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ user_id: "user-001", role: "host" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/token/refresh",
+          },
+        },
+        {
+          name: "Get session",
+          request: {
+            method: "GET",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }],
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}",
+          },
+        },
+        {
+          name: "End session",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }],
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/end",
+          },
+        },
+        {
+          name: "Kick participant",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ reason: "Test kick" }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/participants/user-001/kick",
+          },
+        },
+        {
+          name: "Mute participant",
+          request: {
+            method: "POST",
+            header: [{ key: "Authorization", value: "Bearer {{app_credential}}" }, { key: "Content-Type", value: "application/json" }],
+            body: { mode: "raw", raw: JSON.stringify({ mute_camera: false }, null, 2) },
+            url: "{{base_url}}/api/v1/sessions/{{session_id}}/participants/user-001/mute",
+          },
+        },
       ],
     },
     {
@@ -556,6 +599,118 @@ room.connect(serverUrl, token)`} />
 <KliffRoom serverUrl={serverUrl} token={token} connect>
   <VideoConference />
 </KliffRoom>`} />
+            </SubSection>
+          </Section>
+
+          <Section title="Step 2b — Refresh a token (optional)">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Tokens expire in 1 hour. Call this from your backend to issue a fresh token without creating a new session. Only valid for active sessions.
+            </p>
+            <SubSection title="Request">
+              <CodeBlock code={`POST ${BASE_URL}/sessions/019xxx-xxxx/token/refresh
+Authorization: Bearer kliff_<credential>
+Content-Type: application/json
+
+{
+  "user_id": "user-789",
+  "role": "guest"
+}`} />
+            </SubSection>
+            <SubSection title="Response (200)">
+              <CodeBlock code={`{
+  "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "server_url": "wss://your-rtc-host:7880",
+  "expires_at": "2026-12-02T09:00:00.000Z"
+}`} />
+            </SubSection>
+          </Section>
+
+          <Section title="Step 4 — Server-side session control (backend only)">
+            <div className="alert" style={{ marginBottom: 16, background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)", borderRadius: 8, display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 14px" }}>
+              <Code2 size={14} style={{ color: "var(--red)", flexShrink: 0, marginTop: 2 }} />
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                These endpoints require your <strong style={{ color: "var(--text)" }}>app credential</strong> and must only be called from your backend (Laravel, Node, etc.). <strong style={{ color: "var(--red)" }}>Never expose them to mobile or browser clients.</strong>
+              </span>
+            </div>
+            <SubSection title="End a session">
+              <CodeBlock code={`POST ${BASE_URL}/sessions/019xxx-xxxx/end
+Authorization: Bearer kliff_<credential>
+
+# → 200 { "session_id": "019xxx", "status": "ended", "ended_at": "..." }`} />
+            </SubSection>
+            <SubSection title="Kick a participant">
+              <CodeBlock code={`POST ${BASE_URL}/sessions/019xxx-xxxx/participants/user-789/kick
+Authorization: Bearer kliff_<credential>
+
+{ "reason": "Violation of community guidelines" }
+# → 200 { "identity": "user-789", "kicked": true }`} />
+            </SubSection>
+            <SubSection title="Server-mute a participant">
+              <CodeBlock code={`POST ${BASE_URL}/sessions/019xxx-xxxx/participants/user-789/mute
+Authorization: Bearer kliff_<credential>
+
+{ "mute_camera": false }   // omit or false = mic only, true = mic + camera
+# → 200 { "identity": "user-789", "muted": true }`} />
+            </SubSection>
+            <SubSection title="Check session status">
+              <CodeBlock code={`GET ${BASE_URL}/sessions/019xxx-xxxx
+Authorization: Bearer kliff_<credential>
+
+# → 200 { "session_id": "...", "status": "active", "room_name": "...", ... }`} />
+            </SubSection>
+            <SubSection title="Get HLS stream URL (broadcast only)">
+              <CodeBlock code={`GET ${BASE_URL}/sessions/019xxx-xxxx/hls
+Authorization: Bearer kliff_<credential>
+
+# → 200 { "hls_url": "https://stream.yourhost.com/hls/broadcast-aBcD.m3u8" }`} />
+            </SubSection>
+          </Section>
+
+          <Section title="Cloud recording">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              Recordings can be triggered automatically or manually. Set <code style={{ fontFamily: "var(--font-mono)" }}>auto_record: true</code> in session metadata to start recording as soon as the room becomes active (broadcast rooms only). Manual recording is started via egress from the Admin panel.
+            </p>
+            <SubSection title="Create session with auto-record">
+              <CodeBlock code={`POST ${BASE_URL}/sessions
+Authorization: Bearer kliff_<credential>
+Content-Type: application/json
+
+{
+  "app_id": "your-app-uuid",
+  "external_room_id": "stream-456",
+  "room_type": "broadcast",
+  "host_user_id": "streamer-1",
+  "metadata": { "auto_record": true }
+}`} />
+            </SubSection>
+            <p style={{ margin: "12px 0 0", fontSize: 13, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              When auto-record is enabled, the platform starts a composite room recording as soon as the first participant joins. The resulting file URL is returned in the <code style={{ fontFamily: "var(--font-mono)" }}>egress_ended</code> outbound webhook event and is visible in Admin → Recordings.
+            </p>
+          </Section>
+
+          <Section title="Usage billing hooks">
+            <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--text-muted)", lineHeight: 1.7 }}>
+              When a participant leaves, Kliff RTC emits a <code style={{ fontFamily: "var(--font-mono)" }}>usage.participant_minute</code> outbound webhook event to your configured endpoint with the exact duration. Use this to implement per-minute billing in your backend.
+            </p>
+            <SubSection title="Outbound event payload">
+              <CodeBlock lang="json" code={`{
+  "event":            "usage.participant_minute",
+  "session_id":       "019xxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "room_name":        "broadcast-aBcD",
+  "identity":         "user-789",
+  "duration_secs":    347,
+  "billable_minutes": 6,
+  "occurred_at":      "2026-12-02T07:45:12.000Z"
+}`} />
+            </SubSection>
+            <SubSection title="Laravel handler">
+              <CodeBlock lang="php" code={`case 'usage.participant_minute':
+    $durationSecs    = $event['duration_secs'];
+    $billableMinutes = $event['billable_minutes'];
+    $userId          = $event['identity'];
+    $sessionId       = $event['session_id'];
+    // Add to your billing table, Stripe usage record, etc.
+    break;`} />
             </SubSection>
           </Section>
 
@@ -1600,7 +1755,8 @@ webhook:
                     ["track_unpublished",   "Participant stopped publishing",       "session.updated_at touched"],
                     ["egress_started",      "Recording / stream job started",      "egress_jobs status → active"],
                     ["egress_updated",      "Egress job status changed",           "egress_jobs status synced"],
-                    ["egress_ended",        "Recording / stream job finished",     "egress_jobs status → complete, output_url stored"],
+                    ["egress_ended",              "Recording / stream job finished",     "egress_jobs status → complete, output_url stored"],
+                    ["usage.participant_minute", "Participant left — billing hook",     "Outbound webhook: identity, duration_secs, billable_minutes"],
                   ].map(([event, trigger, action]) => (
                     <tr key={event}>
                       <td className="mono" style={{ color: "var(--accent)" }}>{event}</td>

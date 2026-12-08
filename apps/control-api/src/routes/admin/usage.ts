@@ -1,15 +1,11 @@
 // Copyright (c) 2026 Kliff Technologies. Created by Rahul Singh (@itxrahulsingh).
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { getAppUsage, getAppUsageBuckets, getPlatformUsage } from "../../db/repositories/usage.js";
 import { getRateLimitStatus, resetRateLimits, getAppRateLimits, DEFAULT_RATE_LIMITS } from "../../services/app-rate-limiter.js";
-
-async function requireAdmin(request: FastifyRequest): Promise<void> {
-  request.adminUser = await request.server.verifyAdmin(request);
-}
+import { requireAdmin } from "./middleware.js";
 
 export async function usageRoutes(app: FastifyInstance): Promise<void> {
-  // Platform-wide usage summary
   app.get("/usage", {
     preHandler: requireAdmin,
     schema: {
@@ -23,15 +19,10 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
     return getPlatformUsage(app.db, days);
   });
 
-  // Per-app usage summary
   app.get("/apps/:id/usage", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string" } },
-      },
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       querystring: {
         type: "object",
         properties: {
@@ -57,7 +48,6 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
     return { period_days: days, granularity, summary, buckets };
   });
 
-  // Per-app rate limit status (shows effective limits including any overrides)
   app.get("/apps/:id/rate-limits", {
     preHandler: requireAdmin,
     schema: {
@@ -96,7 +86,6 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
     };
   });
 
-  // Set per-app rate limit overrides (null a field to revert to platform default)
   app.put("/apps/:id/rate-limits", {
     preHandler: requireAdmin,
     schema: {
@@ -151,7 +140,6 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true, effective });
   });
 
-  // Reset rate limit counters for an app (e.g. after a misconfiguration)
   app.delete("/apps/:id/rate-limits", {
     preHandler: requireAdmin,
     schema: {
@@ -174,15 +162,10 @@ export async function usageRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ ok: true });
   });
 
-  // Per-app participant session list (raw data)
   app.get("/apps/:id/usage/participants", {
     preHandler: requireAdmin,
     schema: {
-      params: {
-        type: "object",
-        required: ["id"],
-        properties: { id: { type: "string" } },
-      },
+      params: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
       querystring: {
         type: "object",
         properties: {
