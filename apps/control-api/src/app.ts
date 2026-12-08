@@ -66,7 +66,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const paths = (inner as Record<string, unknown>)?.["paths"] as Record<string, unknown> | undefined;
       if (paths) {
         for (const url of Object.keys(paths)) {
-          if (url.startsWith("/admin") || url.startsWith("/internal") || url.startsWith("/webhooks")) {
+          if (
+            url.startsWith("/admin") ||
+            url.startsWith("/internal") ||
+            url.startsWith("/webhooks") ||
+            url.startsWith("/portal") ||
+            url.startsWith("/health")
+          ) {
             delete paths[url];
           }
         }
@@ -96,7 +102,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       tags: [
         { name: "Sessions", description: "Create and manage live sessions" },
         { name: "Tokens",   description: "Issue short-lived RTC access tokens" },
-        { name: "Health",   description: "Service health checks" },
       ],
     },
   });

@@ -401,13 +401,28 @@ export default function DeveloperPage() {
           >
             <ExternalLink size={13} /> Swagger UI
           </a>
-          <a
-            href={`${API_BASE}/docs/json`}
-            download="kliff-rtc-openapi.json"
-            className="btn btn-primary btn-sm"
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={async () => {
+              const res = await fetch(`${API_BASE}/docs/json`);
+              const blob = await res.blob();
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a"); a.href = url; a.download = "kliff-rtc-openapi.json"; a.click(); URL.revokeObjectURL(url);
+            }}
           >
             <Download size={13} /> OpenAPI spec
-          </a>
+          </button>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              const json = POSTMAN_COLLECTION(API_BASE, "YOUR-APP-ID");
+              const blob = new Blob([json], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a"); a.href = url; a.download = "kliff-rtc.postman_collection.json"; a.click(); URL.revokeObjectURL(url);
+            }}
+          >
+            <Download size={13} /> Postman collection
+          </button>
         </div>
       </div>
 
