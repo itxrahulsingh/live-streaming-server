@@ -15,6 +15,7 @@ import { usageRoutes } from "./usage.js";
 import { appWebhookRoutes } from "./app-webhooks.js";
 import { recordingsRoutes } from "./recordings.js";
 import { subscriptionAdminRoutes } from "./subscriptions.js";
+import { clientAdminRoutes } from "./clients.js";
 
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   // Login endpoint — no JWT required.
@@ -34,4 +35,5 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
   await app.register(appWebhookRoutes,  { prefix: "/admin" });
   await app.register(recordingsRoutes,          { prefix: "/admin" });
   await app.register(subscriptionAdminRoutes,   { prefix: "/admin" });
+  await app.register(clientAdminRoutes,         { prefix: "/admin" });
 }

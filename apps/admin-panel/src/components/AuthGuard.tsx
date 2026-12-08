@@ -3,22 +3,27 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { getSession } from "@/lib/auth";
 
-export default function AuthGuard({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
+type Props = {
+  children: React.ReactNode;
+  checkSession: () => Promise<unknown>;
+  loginPath: string;
+};
+
+export default function AuthGuard({ children, checkSession, loginPath }: Props) {
+  const router   = useRouter();
   const pathname = usePathname();
   const [checked, setChecked] = useState(false);
 
   useEffect(() => {
-    getSession().then(session => {
+    checkSession().then(session => {
       if (!session) {
-        router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+        router.replace(`${loginPath}?next=${encodeURIComponent(pathname)}`);
       } else {
         setChecked(true);
       }
     });
-  }, [router, pathname]);
+  }, [router, pathname, checkSession, loginPath]);
 
   if (!checked) {
     return (

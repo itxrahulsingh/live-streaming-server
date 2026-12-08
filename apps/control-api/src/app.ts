@@ -10,11 +10,13 @@ import type { Pool } from "pg";
 import { loadConfig } from "./config.js";
 import dbPlugin from "./plugins/db.plugin.js";
 import jwtPlugin from "./plugins/jwt.plugin.js";
+import clientJwtPlugin from "./plugins/client-jwt.plugin.js";
 import redisPlugin from "./plugins/redis.plugin.js";
 import { healthRoutes } from "./routes/health.js";
 import { sessionRoutes } from "./routes/sessions.js";
 import { webhookRoutes } from "./routes/webhooks.js";
 import { adminRoutes } from "./routes/admin/index.js";
+import { clientRoutes } from "./routes/client/index.js";
 import { nodeRoutes } from "./routes/internal/nodes.js";
 
 type BuildAppOptions = {
@@ -124,12 +126,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   await app.register(dbPlugin, { databaseUrl: config.databaseUrl, pool: options.pool });
   await app.register(jwtPlugin);
+  await app.register(clientJwtPlugin);
   await app.register(redisPlugin);
 
   await app.register(healthRoutes);
   await app.register(sessionRoutes, { prefix: "/api/v1" });
   await app.register(webhookRoutes);
   await app.register(adminRoutes);
+  await app.register(clientRoutes);
   await app.register(nodeRoutes);
 
   app.setNotFoundHandler(async (_request, reply) => {

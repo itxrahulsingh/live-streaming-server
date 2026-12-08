@@ -88,8 +88,12 @@ export async function getAppConfig(db: Pool, appId: string): Promise<AppConfig> 
             p.egress_enabled           AS plan_egress_enabled,
             p.hls_enabled              AS plan_hls_enabled
      FROM applications a
+     -- Resolve plan via client subscription (if app owned by a client) OR direct app subscription
      LEFT JOIN app_subscriptions sub
-            ON sub.app_id = a.id AND sub.status IN ('active','trial')
+            ON (
+              (a.client_id IS NOT NULL AND sub.client_id = a.client_id) OR
+              (a.client_id IS NULL     AND sub.app_id = a.id)
+            ) AND sub.status IN ('active','trial')
      LEFT JOIN subscription_plans p ON p.id = sub.plan_id
      WHERE a.id = $1
      LIMIT 1`,
